@@ -129,6 +129,83 @@ function toast(t){const e=document.createElement('div');e.className='toast';e.te
 const $=i=>document.getElementById(i),v=i=>($(i)||{}).value;
 const cost=r=>(+r.labor||0)+r.parts.reduce((a,p)=>a+(+p.price||0),0);
 const money=n=>'฿'+(+n).toLocaleString('th-TH');
+const PROMPTPAY={id:'0946588878',name:'วริทธิ์ธร โปปัญจมะกุล'};
+let PAYFILE=null,PAYPREVIEW='',PAYBUSY=false;
+function payInfo(r){
+ if(!r.payment||typeof r.payment!=='object')r.payment={};
+ const p=r.payment;
+ if(!['unpaid','pending_verify','paid','rejected'].includes(p.status))p.status='unpaid';
+ p.amount=cost(r);p.slipUrl=typeof p.slipUrl==='string'?p.slipUrl:'';
+ p.paidAt=typeof p.paidAt==='string'?p.paidAt:'';p.note=typeof p.note==='string'?p.note:'';
+ return p;
+}
+function crc16ccitt(input){let crc=0xFFFF;for(let i=0;i<input.length;i++){crc^=input.charCodeAt(i)<<8;for(let j=0;j<8;j++)crc=(crc&0x8000)?((crc<<1)^0x1021):(crc<<1);crc&=0xFFFF}return crc.toString(16).toUpperCase().padStart(4,'0')}
+function tlv(id,value){const s=String(value);return id+String(s.length).padStart(2,'0')+s}
+function promptPayPayload(amount){
+ let id=String(PROMPTPAY.id).replace(/[^0-9]/g,''),aid='';
+ if(id.length===10&&id.startsWith('0'))aid='0066'+id.slice(1);else if(id.length===13)aid=id;else throw new Error('PromptPay ID ต้องเป็นเบอร์มือถือ 10 หลักหรือเลขบัตรประชาชน 13 หลัก');
+ const tag=aid.length===13?'02':'01',merchant=tlv('00','A000000677010111')+tlv(tag,aid);
+ let payload=tlv('00','01')+tlv('01','12')+tlv('29',merchant)+tlv('53','764')+tlv('58','TH');
+ if(Number(amount)>0)payload+=tlv('54',Number(amount).toFixed(2));
+ payload+='6304';return payload+crc16ccitt(payload);
+}
+function paymentBadge(r){
+ if(cost(r)<=0)return'';const p=payInfo(r),map={unpaid:['รอชำระ','w'],pending_verify:['รอตรวจสลิป','w'],paid:['จ่ายแล้ว','ok'],rejected:['สลิปไม่ผ่าน','x']},x=map[p.status];
+ return `<span class="bd ${x[1]}">${x[0]}</span>`;
+}
+function renderPaymentQR(){
+ const el=$('promptpayQr');if(!el)return;el.innerHTML='';
+ if(!window.QRCode){el.textContent='ไม่สามารถโหลด QR Library ได้';return}
+ const r=D.repairs.find(x=>x.id==S.id);if(!r||r.status!=='done'||cost(r)<=0)return;
+ try{new QRCode(el,{text:promptPayPayload(cost(r)),width:220,height:220,colorDark:'#000000',colorLight:'#ffffff',correctLevel:QRCode.CorrectLevel.M})}catch(e){el.textContent=e.message}
+}
+function paymentHistory(r,note){r.history=r.history||[];r.history.push({status:r.status,at:new Date().toISOString(),note})}
+function adminSlipActions(r){return `<div class="pay-admin-actions"><button class="btn" onclick="approveSlip(${r.id})">อนุมัติสลิป (จ่ายแล้ว)</button><label>เหตุผลกรณีปฏิเสธสลิป</label><input id="slipRejectReason" maxlength="180" placeholder="ระบุเหตุผลสั้น ๆ"><button class="btn r" onclick="rejectSlip(${r.id})">ปฏิเสธสลิป</button></div>`}
+function paymentPanel(r,role){
+ const p=payInfo(r),admin=role==='admin';if(cost(r)<=0)return'';
+ if(p.status==='paid')return `<div class="card pay-card"><h3>การชำระเงิน <span class="bd ok">จ่ายแล้ว</span></h3><p>ยอดชำระ: <b>${money(p.amount)}</b><br>วันที่ชำระ: ${fd(p.paidAt)}</p>${p.slipUrl?`<div class="imgs"><img src="${esc(p.slipUrl)}" alt="หลักฐานการชำระเงิน"></div>`:'<span class="hint">ไม่มี URL สลิปแนบไว้</span>'}</div>`;
+ if(p.status==='pending_verify')return `<div class="card pay-card"><h3>การชำระเงิน <span class="bd w">รอตรวจสอบสลิป</span></h3><p>ยอดชำระ: <b>${money(p.amount)}</b></p>${p.slipUrl?`<div class="imgs"><img src="${esc(p.slipUrl)}" alt="สลิปที่รอตรวจสอบ"></div>`:''}${p.note?`<p class="hint">${esc(p.note)}</p>`:''}${admin?adminSlipActions(r):''}</div>`;
+ if(r.status!=='done')return `<div class="card pay-card"><h3>การชำระเงิน</h3><span class="bd w">ยังไม่สามารถชำระเงินได้</span><p>ระบบจะเปิดให้ชำระเงินเมื่อช่างดำเนินการซ่อมเสร็จสิ้นและเปลี่ยนสถานะงานเป็น <b>“ซ่อมเสร็จ”</b> เท่านั้น ขณะนี้กรุณารอช่างดำเนินการให้เสร็จสิ้นก่อน</p>${p.status==='rejected'&&p.note?`<p class="pay-error">เหตุผลที่ปฏิเสธ: ${esc(p.note)}</p>`:''}</div>`;
+ if(admin&&p.status==='rejected')return `<div class="card pay-card"><h3>หลักฐานการชำระเงิน (สลิป) <span class="bd x">สลิปไม่ผ่าน</span></h3><p>ยอดที่ต้องชำระ: <b>${money(cost(r))}</b></p>${p.slipUrl?`<div class="imgs"><img src="${esc(p.slipUrl)}" alt="สลิปที่ถูกปฏิเสธ"></div>`:''}<p class="pay-error">เหตุผลที่ปฏิเสธ: ${esc(p.note||'-')}</p></div>`;
+ if(admin)return `<div class="card pay-card"><h3>การชำระเงิน</h3><span class="bd w">รอชำระ</span><p>ยอดที่ต้องชำระ: <b>${money(cost(r))}</b></p></div>`;
+ return `<div class="card pay-card"><h3>ชำระค่าซ่อม ${paymentBadge(r)}</h3><p>ยอดที่ต้องชำระ</p><div class="pay-amount">${money(cost(r))}</div><div class="pay-qr-wrap"><div id="promptpayQr" aria-label="PromptPay QR Code"></div><div><b>PromptPay</b><p>${esc(PROMPTPAY.name)}</p><p>หมายเลข: ${esc(PROMPTPAY.id)}</p><p class="hint">สแกน QR เพื่อชำระเงินตามยอดที่ระบุไว้โดยอัตโนมัติ</p></div></div>${p.status==='rejected'?`<p class="pay-error">สลิปก่อนหน้าถูกปฏิเสธ: ${esc(p.note||'กรุณาส่งสลิปใหม่')}</p>`:''}<label>แนบสลิปการโอนเงิน</label><input id="paymentSlipFile" type="file" accept="image/jpeg,image/png,image/webp" onchange="previewPaymentSlip(this)"><div id="paymentSlipPreview" class="imgs" style="margin-top:8px">${PAYPREVIEW?`<img src="${PAYPREVIEW}" alt="ตัวอย่างสลิป">`:''}</div><button class="btn pay-submit" ${PAYBUSY?'disabled':''} onclick="submitPayment(${r.id})">${PAYBUSY?'กำลังอัปโหลด...':'ยืนยันการชำระเงินและส่งสลิป'}</button><p class="hint">หลังส่งสลิป ระบบจะเปลี่ยนเป็นรอตรวจสอบ และแอดมินจะตรวจสอบก่อนยืนยันการชำระเงิน</p></div>`;
+}
+function previewPaymentSlip(inp){
+ const f=inp.files&&inp.files[0];if(!f)return;
+ if(!['image/jpeg','image/png','image/webp'].includes(f.type)){alert('รองรับเฉพาะ JPG, PNG และ WEBP');inp.value='';return}
+ if(f.size>10*1024*1024){alert('ไฟล์ต้องมีขนาดไม่เกิน 10 MB');inp.value='';return}
+ PAYFILE=f;PAYPREVIEW=URL.createObjectURL(f);const box=$('paymentSlipPreview');if(box)box.innerHTML=`<img src="${PAYPREVIEW}" alt="ตัวอย่างสลิป">`;
+}
+function compressPaymentSlip(file){
+ return new Promise((resolve,reject)=>{const url=URL.createObjectURL(file),img=new Image();
+ img.onload=async()=>{try{const scale=Math.min(1,1600/Math.max(img.naturalWidth,img.naturalHeight)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));const ctx=canvas.getContext('2d');if(!ctx)throw new Error('เบราว์เซอร์ไม่รองรับการปรับรูปภาพ');ctx.drawImage(img,0,0,canvas.width,canvas.height);const blob=await new Promise((res,rej)=>canvas.toBlob(b=>b?res(b):rej(new Error('แปลงรูปภาพไม่สำเร็จ')),'image/jpeg',.82));resolve(blob)}catch(e){reject(e)}finally{URL.revokeObjectURL(url)}};
+ img.onerror=()=>{URL.revokeObjectURL(url);reject(new Error('เปิดไฟล์สลิปไม่สำเร็จ'))};img.src=url});
+}
+async function submitPayment(id){
+ if(PAYBUSY)return;const r=D.repairs.find(x=>x.id==id);if(!r||r.status!=='done'||cost(r)<=0)return alert('ชำระเงินได้เฉพาะงานที่ซ่อมเสร็จและมียอดค่าใช้จ่ายเท่านั้น');
+ const p=payInfo(r);if(p.status==='paid'||p.status==='pending_verify')return alert('รายการนี้ส่งสลิปแล้วหรือชำระเงินแล้ว');
+ const f=PAYFILE||($('paymentSlipFile')&&$('paymentSlipFile').files[0]);if(!f)return alert('กรุณาเลือกไฟล์สลิปก่อนส่ง');
+ PAYBUSY=true;const btn=document.querySelector('.pay-submit');if(btn){btn.disabled=true;btn.textContent='กำลังอัปโหลด...'}
+ try{
+  const {data:{user},error:authError}=await sb.auth.getUser();if(authError)throw authError;if(!user)throw new Error('กรุณาเข้าสู่ระบบใหม่');
+  const blob=await compressPaymentSlip(f),path=`${r.id}_${Date.now()}.jpg`;
+  const {error:uploadError}=await sb.storage.from('slips').upload(path,blob,{contentType:'image/jpeg',upsert:false,cacheControl:'3600'});if(uploadError)throw uploadError;
+  const {data:{publicUrl}}=sb.storage.from('slips').getPublicUrl(path);
+  p.status='pending_verify';p.amount=cost(r);p.slipUrl=publicUrl;p.paidAt='';p.note='';
+  paymentHistory(r,'ลูกค้าแนบสลิปการชำระเงิน ยอด '+money(p.amount)+' รอแอดมินตรวจสอบ');
+  D.users.filter(u=>u.role==='admin'&&u.active!==false).forEach(a=>notify(a.id,`มีสลิปชำระเงินงาน ${r.no} รอตรวจสอบ`));
+  DB.save();PAYFILE=null;PAYPREVIEW='';toast('ส่งสลิปเรียบร้อย รอแอดมินตรวจสอบ');draw();
+ }catch(e){alert('ส่งสลิปไม่สำเร็จ: '+(e.message||'กรุณาลองใหม่'))}finally{PAYBUSY=false}
+}
+function approveSlip(id){
+ const r=D.repairs.find(x=>x.id==id);if(!r||S.user.role!=='admin')return;const p=payInfo(r);if(p.status!=='pending_verify')return alert('ไม่มีสลิปรอตรวจสอบ');
+ p.status='paid';p.paidAt=new Date().toISOString();p.note='';paymentHistory(r,'แอดมินอนุมัติสลิป ยืนยันชำระเงินแล้ว '+money(p.amount));notify(r.customerId,`สลิปงาน ${r.no} ได้รับการอนุมัติแล้ว ชำระเงินเรียบร้อย`);DB.save();draw();toast('✔ อนุมัติการชำระเงินแล้ว');
+}
+function rejectSlip(id){
+ const r=D.repairs.find(x=>x.id==id);if(!r||S.user.role!=='admin')return;const p=payInfo(r);if(p.status!=='pending_verify')return alert('ไม่มีสลิปรอตรวจสอบ');
+ const reason=(v('slipRejectReason')||'ไม่สามารถยืนยันการชำระเงินได้').trim();p.status='rejected';p.note=reason;paymentHistory(r,'แอดมินปฏิเสธสลิป: '+reason);notify(r.customerId,`สลิปงาน ${r.no} ถูกปฏิเสธ: ${reason} กรุณาตรวจสอบและส่งใหม่`);DB.save();draw();toast('ปฏิเสธสลิปแล้ว');
+}
+
 const fd=s=>{if(!s)return'-';const z=/([zZ]|[+-]\d{2}:?\d{2})$/.test(s);const v=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(s)&&!z?s+'+07:00':s;const d=new Date(v);if(isNaN(d))return esc(s);return d.toLocaleString('th-TH',{timeZone:'Asia/Bangkok',day:'numeric',month:'short',year:'2-digit',hour:s.length>10?'2-digit':undefined,minute:s.length>10?'2-digit':undefined,hour12:false})}
 const bdg=s=>`<span class="bd ${ST[s][1]}${['checking','repairing','waiting_parts'].includes(s)?' live':''}">${ST[s][0]}</span>`;
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -145,7 +222,7 @@ function moveInd(anim){const a=document.querySelector('.nav.on'),i=document.quer
 function countUp(){document.querySelectorAll('.stat b').forEach(b=>{const n=+b.textContent;if(!(n>0))return;let i=0;const t=setInterval(()=>{i++;b.textContent=Math.round(n*i/20);if(i>=20)clearInterval(t)},25)})}
 function swap(){const w=document.querySelector('.wrap');w.className='wrap';w.innerHTML=page();void w.offsetWidth;w.className='wrap enter';
  document.querySelectorAll('.nav[data-p]').forEach(b=>{const on=b.dataset.p==S.page||(S.page=='detail'&&b.dataset.p=='list'),was=b.classList.contains('on');b.classList.toggle('on',on);b.classList.toggle('just',on&&!was)});
- document.querySelectorAll('.lp-links a[data-p]').forEach(a=>a.classList.toggle('on',a.dataset.p==S.page||(S.page=='detail'&&a.dataset.p=='list')));const sd=document.querySelector('.side');if(sd)sd.classList.remove('open');const np=document.querySelector('.np');if(np)np.remove();S.anim=false;countUp();moveInd(true)}
+ document.querySelectorAll('.lp-links a[data-p]').forEach(a=>a.classList.toggle('on',a.dataset.p==S.page||(S.page=='detail'&&a.dataset.p=='list')));const sd=document.querySelector('.side');if(sd)sd.classList.remove('open');const np=document.querySelector('.np');if(np)np.remove();S.anim=false;countUp();moveInd(true);renderPaymentQR()}
 function mine(){const u=S.user;return D.repairs.filter(r=>u.role=='admin'||(u.role=='customer'&&r.customerId==u.id)||(u.role=='technician'&&r.techId==u.id))}
 /* ===== Auth ===== */
 async function login(email,pw){
@@ -221,7 +298,7 @@ function draw(){const root=$('root');if(!S.user){root.innerHTML=authView();lpIni
 <button class="btn g s ${un.length?'ring':''}" onclick="S.np=!S.np;draw()">🔔 ${un.length||''}</button><span class="hint">${esc(u.name)}</span></div>
 ${S.np?`<div class="card np"><h3>การแจ้งเตือน</h3>${D.notifs.filter(n=>n.userId==u.id).slice(0,6).map(n=>`<p style="margin:6px 0;${n.read?'color:var(--mut)':''}">${esc(n.text)}<br><small class="hint">${fd(n.at)}</small></p>`).join('')||'<p class="hint">ไม่มีการแจ้งเตือน</p>'}<button class="btn g s" onclick="D.notifs.forEach(n=>n.userId==S.user.id&&(n.read=true));DB.save();S.np=false;draw()">อ่านทั้งหมดแล้ว</button></div>`:''}
 <div class="wrap ${S.anim?'enter':''}">${page()}</div></div></div>${S.modal||''}`;
- if(S.anim)document.querySelectorAll('.stat b').forEach(b=>{const n=+b.textContent;if(!(n>0))return;let i=0;const t=setInterval(()=>{i++;b.textContent=Math.round(n*i/20);if(i>=20)clearInterval(t)},25)});moveInd(false);S.anim=false;S.intro=false}
+ if(S.anim)document.querySelectorAll('.stat b').forEach(b=>{const n=+b.textContent;if(!(n>0))return;let i=0;const t=setInterval(()=>{i++;b.textContent=Math.round(n*i/20);if(i>=20)clearInterval(t)},25)});moveInd(false);S.anim=false;S.intro=false;renderPaymentQR()}
 function stepsHTML(){return `<h2 class="lp-t">ขั้นตอนการใช้บริการ</h2><div class="lp-steps"><div class="lp-st"><div class="lp-sn"><i>1</i><em>📝</em></div><b>กรอกข้อมูลและอาการเสีย</b><span>ระบุรายละเอียดอุปกรณ์ และอาการที่พบ</span></div><div class="lp-ar">➜</div><div class="lp-st"><div class="lp-sn"><i>2</i><em>🎫</em></div><b>รับเลขที่งานซ่อม</b><span>เมื่อส่งข้อมูลสำเร็จ จะได้รับเลขที่งานซ่อม</span></div><div class="lp-ar">➜</div><div class="lp-st"><div class="lp-sn"><i>3</i><em>✅</em></div><b>ติดตามผลซ่อม</b><span>ตรวจสอบสถานะได้ผ่านระบบ</span></div></div>`}
 function custHome(){const u=S.user,L=mine(),c=a=>L.filter(r=>a.includes(r.status)).length;
  return `<div class="lp-hero"><div class="lp-hin"><div><h1 class="lp-h">สวัสดี คุณ${esc(u.name)}<span>แจ้งซ่อมได้ง่ายในไม่กี่ขั้นตอน</span></h1><p class="lp-p">ระบบรับแจ้งปัญหาและติดตามสถานะงานซ่อม<br>สำหรับวิทยาลัยการอาชีพปราจีนบุรี PICC</p><div class="lp-bt"><button class="btn" onclick="go('new')">＋ แจ้งซ่อมอุปกรณ์</button><button class="btn out" onclick="go('list')">🔍 ติดตามสถานะงาน</button></div></div><img src="${HERO}" alt=""></div></div>
@@ -248,15 +325,15 @@ function monthly(f){const m={};D.repairs.forEach(r=>{const k=r.createdAt.slice(0
 function barsV(e){const mx=Math.max(1,...e.map(x=>x[1]));return `<div class="bars">${e.map(x=>`<div><i style="height:${x[1]/mx*100}px"></i>${x[1]}<br>${x[0].slice(5)}</div>`).join('')}</div>`}
 function hbar(e){const mx=Math.max(1,...e.map(x=>x[1]));return e.map(x=>`<div class="hb"><span>${x[0]}</span><i style="width:${x[1]/mx*55}%"></i>${x[1]}</div>`).join('')}
 function cnt(f){const m={};D.repairs.forEach(r=>{const k=f(r);m[k]=(m[k]||0)+1});return Object.entries(m).sort((a,b)=>b[1]-a[1])}
-function adminDash(){const R=D.repairs,c=s=>R.filter(r=>s.includes(r.status)).length,rev=R.filter(r=>['done','returned'].includes(r.status)).reduce((a,r)=>a+cost(r),0);
+function adminDash(){const R=D.repairs,c=s=>R.filter(r=>s.includes(r.status)).length,rev=R.filter(r=>payInfo(r).status==='paid').reduce((a,r)=>a+cost(r),0);
  return `<h1>ภาพรวมระบบ</h1><div class="grid">${stat('งานทั้งหมด',R.length)}${stat('งานใหม่',c(['new']))}${stat('กำลังซ่อม',c(['accepted','checking','repairing']))}${stat('รออะไหล่',c(['waiting_parts']))}${stat('ซ่อมเสร็จ',c(['done','returned']))}${stat('ยกเลิก',c(['cancelled']))}${stat('รายได้รวม',money(rev))}</div>
-<div class="two"><div class="card"><h3>งานซ่อมรายเดือน</h3>${barsV(monthly(()=>1))}</div><div class="card"><h3>รายได้รายเดือน (บาท)</h3>${barsV(monthly(r=>['done','returned'].includes(r.status)?cost(r):0))}</div>
+<div class="two"><div class="card"><h3>งานซ่อมรายเดือน</h3>${barsV(monthly(()=>1))}</div><div class="card"><h3>รายได้รายเดือน (บาท)</h3>${barsV(monthly(r=>payInfo(r).status==='paid'?cost(r):0))}</div>
 <div class="card"><h3>ประเภทอุปกรณ์ที่เสียบ่อย</h3>${hbar(cnt(r=>r.type))}</div><div class="card"><h3>สถานะงานซ่อม</h3>${hbar(cnt(r=>ST[r.status][0]))}</div></div>`}
 /* ===== List / table ===== */
-function tbl(L,adm){return `<div class="tw"><table><tr><th>เลขที่งาน</th><th>ลูกค้า</th><th>อุปกรณ์</th><th>อาการเสีย</th><th>ช่าง</th><th>วันที่แจ้ง</th><th>สถานะ</th><th>ค่าใช้จ่าย</th><th></th></tr>
+function tbl(L,adm){return `<div class="tw"><table><tr><th>เลขที่งาน</th><th>ลูกค้า</th><th>อุปกรณ์</th><th>อาการเสีย</th><th>ช่าง</th><th>วันที่แจ้ง</th><th>สถานะ</th><th>ค่าใช้จ่าย</th><th>ชำระเงิน</th><th></th></tr>
 ${L.map(r=>`<tr><td><b>${r.no}</b></td><td>${esc(r.name)}</td><td>${esc(r.brand)} ${esc(r.model)}</td><td>${esc(r.symptom)}</td>
 <td>${adm?`<select onchange="assign(${r.id},this.value)" style="min-width:130px"><option value="">— เลือกช่าง —</option>${techs().map(t=>`<option value="${t.id}" ${t.id==r.techId?'selected':''}>${esc(t.name)}</option>`).join('')}</select>`:esc(uname(r.techId))}</td>
-<td>${fd(r.createdAt)}</td><td>${bdg(r.status)}</td><td>${money(cost(r))}</td><td><button class="btn g s" onclick="go('detail',${r.id})">ดู${adm?'/แก้ไข':''}</button></td></tr>`).join('')||'<tr><td colspan=9 class="hint">ไม่พบข้อมูล</td></tr>'}</table></div>`}
+<td>${fd(r.createdAt)}</td><td>${bdg(r.status)}</td><td>${money(cost(r))}</td><td>${paymentBadge(r)}</td><td><button class="btn g s" onclick="go('detail',${r.id})">ดู${adm?'/แก้ไข':''}</button></td></tr>`).join('')||'<tr><td colspan=10 class="hint">ไม่พบข้อมูล</td></tr>'}</table></div>`}
 function assign(id,t){const r=D.repairs.find(x=>x.id==id);r.techId=t?+t:null;if(t){if(r.status=='new')setStatus(r,'accepted','Admin มอบหมายงานให้ '+uname(r.techId));notify(+t,'คุณได้รับมอบหมายงาน '+r.no)}DB.save();draw();toast('✔ มอบหมายช่างแล้ว')}
 function list(){let L=mine().slice().reverse(),q=S.q.toLowerCase();
  if(q)L=L.filter(r=>(r.no+r.name+r.brand+r.model+r.symptom).toLowerCase().includes(q));if(S.f)L=L.filter(r=>r.status==S.f);if(S.t)L=L.filter(r=>r.techId==S.t);if(S.d)L=L.filter(r=>r.createdAt.slice(0,10)==S.d);
@@ -288,7 +365,7 @@ ${prog(r)}<div class="two"><div><div class="card"><h3>ข้อมูลอุ�
 <div class="card"><h3>ผลการซ่อมและค่าใช้จ่าย</h3><p>อาการที่ตรวจพบ: ${esc(r.diagnosis)||'-'}<br>สาเหตุ: ${esc(r.cause)||'-'}<br>วิธีแก้ไข: ${esc(r.fix)||'-'}<br>หมายเหตุ: ${esc(r.note)||'-'}</p>
 <table>${r.parts.map(p=>`<tr><td>${esc(p.name)}</td><td align=right>${money(p.price)}</td></tr>`).join('')}<tr><td>ค่าแรง</td><td align=right>${money(r.labor)}</td></tr><tr><td><b>รวม</b></td><td align=right><b>${money(cost(r))}</b></td></tr></table>
 <h3 style="margin-top:12px">ก่อนซ่อม</h3>${imgs(r.before)}<h3 style="margin-top:12px">หลังซ่อม</h3>${imgs(r.after)}</div></div>
-<div><div class="card"><h3>Timeline การซ่อม</h3><div class="tl">${tl}</div></div>${edit?editPanel(r,role):''}</div></div>`}
+<div>${paymentPanel(r,role)}<div class="card"><h3>Timeline การซ่อม</h3><div class="tl">${tl}</div></div>${edit?editPanel(r,role):''}</div></div>`}
 function editPanel(r,role){const ok=role=='admin'||r.techId==S.user.id;if(!ok)return'';
  return `<div class="card"><h3>บันทึกงานซ่อม</h3><label>สถานะ</label><select id="e1">${Object.keys(ST).map(k=>`<option value="${k}" ${r.status==k?'selected':''}>${ST[k][0]}</option>`).join('')}</select>
 <label>หมายเหตุสถานะ (แสดงใน Timeline)</label><input id="e2"><label>อาการที่ตรวจพบ</label><input id="e3" value="${esc(r.diagnosis)}"><label>สาเหตุของปัญหา</label><input id="e4" value="${esc(r.cause)}"><label>วิธีแก้ไข</label><input id="e5" value="${esc(r.fix)}">
@@ -411,7 +488,7 @@ async function saveProfile(){
  }
 }
 /* ===== Report / schema ===== */
-function report(){const R=D.repairs.filter(r=>['done','returned'].includes(r.status));const by={};R.forEach(r=>{const k=r.techId;by[k]=by[k]||[0,0];by[k][0]++;by[k][1]+=cost(r)});
+function report(){const R=D.repairs.filter(r=>payInfo(r).status==='paid');const by={};R.forEach(r=>{const k=r.techId;by[k]=by[k]||[0,0];by[k][0]++;by[k][1]+=cost(r)});
  return `<h1>รายงาน/สถิติการซ่อม</h1><div class="card"><h3>สรุปผลงานรายช่าง</h3><div class="tw"><table><tr><th>ช่าง</th><th>งานที่เสร็จ</th><th>รายได้</th></tr>${Object.entries(by).map(([k,x])=>`<tr><td>${esc(uname(k))}</td><td>${x[0]}</td><td>${money(x[1])}</td></tr>`).join('')}</table></div></div>
 <div class="card"><h3>ยี่ห้อที่เข้าซ่อมบ่อย</h3>${hbar(cnt(r=>r.brand).slice(0,6))}</div><button class="btn" onclick="csv()">⬇ ส่งออก CSV</button> <button class="btn g" onclick="window.print()">พิมพ์</button> <button class="btn r" onclick="if(confirm('รีเซ็ตข้อมูลเดโม?')){DB.reset();draw()}">รีเซ็ตข้อมูลเดโม</button>`}
 function csv(){const t='เลขที่งาน,ลูกค้า,อุปกรณ์,สถานะ,ค่าใช้จ่าย\n'+D.repairs.map(r=>[r.no,r.name,r.brand+' '+r.model,ST[r.status][0],cost(r)].join(',')).join('\n');

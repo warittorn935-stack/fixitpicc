@@ -2178,3 +2178,25 @@ tr:hover td {
         transition: none !important;
     }
 }
+
+
+/* ==========================================================================
+   PromptPay payment and slip review
+   ========================================================================== */
+.pay-card { min-width: 0; }
+.pay-amount { color: var(--pri); font-size: 30px; font-weight: 700; margin: 2px 0 16px; }
+.pay-qr-wrap { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; padding: 14px; background: var(--bg); border: 1px solid var(--bd); border-radius: 12px; margin: 12px 0; }
+#promptpayQr { width: 220px; height: 220px; flex: 0 0 220px; background: #fff; padding: 8px; border-radius: 8px; display: grid; place-items: center; }
+#promptpayQr img, #promptpayQr canvas { max-width: 100%; height: auto; }
+.pay-submit { width: 100%; margin-top: 12px; }
+.pay-submit:disabled { opacity: .6; cursor: wait; }
+.pay-error { color: var(--bad); background: var(--bg); border-left: 3px solid var(--bad); padding: 9px 12px; border-radius: 6px; }
+.pay-admin-actions { border-top: 1px solid var(--bd); margin-top: 14px; padding-top: 10px; }
+.pay-admin-actions .btn { margin: 8px 8px 0 0; }
+.pay-card .imgs img { width: min(100%, 260px); height: auto; max-height: 360px; object-fit: contain; background: var(--bg); }
+@media (max-width: 600px) {
+ .pay-qr-wrap { justify-content: center; text-align: center; }
+ #promptpayQr { flex-basis: 220px; }
+ .pay-amount { font-size: 26px; }
+ .pay-admin-actions .btn { width: 100%; margin: 8px 0 0; }
+}
