@@ -2,6 +2,8 @@ const LOGO='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AA
 const CONTACT={tel:'037-212220',hours:'จันทร์ - ศุกร์ เวลา 08:30 - 16:30 น.',off:'(ยกเว้นวันหยุดราชการ)',addr:'วิทยาลัยการอาชีพปราจีนบุรี',addr2:'จังหวัดปราจีนบุรี'}; // แก้ข้อมูลติดต่อตรงนี้
 const ST={new:['แจ้งซ่อม',''],accepted:['รับงาน',''],checking:['กำลังตรวจสอบ','w'],repairing:['กำลังซ่อม','w'],waiting_parts:['รออะไหล่','w'],done:['ซ่อมเสร็จ','ok'],returned:['ส่งคืน','ok'],cancelled:['ยกเลิก','x']};
 const TYPES=['โน้ตบุ๊ก','เดสก์ท็อป','จอภาพ','เครื่องพิมพ์','เครือข่าย/เราเตอร์','อื่น ๆ'];
+const DEPARTMENTS=['แผนกวิชาช่างยนต์','แผนกวิชาช่างไฟฟ้ากำลัง','แผนกวิชาอิเล็กทรอนิกส์','แผนกวิชาเทคโนโลยีธุรกิจดิจิทัล','แผนกวิชาการบัญชี','แผนกวิชาการท่องเที่ยว','แผนกวิชาธุรกิจเสริมสวย'];
+const repairDepartment=r=>(r&&typeof r.department==='string'&&r.department.trim())?r.department.trim():'-';
 
 /* ===== Supabase configuration =====
    ใส่ Project URL และ anon/public key จาก Supabase Dashboard > Project Settings > API
@@ -441,15 +443,15 @@ function adminDash(){const R=D.repairs,c=s=>R.filter(r=>s.includes(r.status)).le
 <div class="two"><div class="card"><h3>งานซ่อมรายเดือน</h3>${barsV(monthly(()=>1))}</div><div class="card"><h3>รายได้รายเดือน (บาท)</h3>${barsV(monthly(r=>payInfo(r).status==='paid'?cost(r):0))}</div>
 <div class="card"><h3>ประเภทอุปกรณ์ที่เสียบ่อย</h3>${hbar(cnt(r=>r.type))}</div><div class="card"><h3>สถานะงานซ่อม</h3>${hbar(cnt(r=>ST[r.status][0]))}</div></div>`}
 /* ===== List / table ===== */
-function tbl(L,adm){return `<div class="tw"><table><tr><th>เลขที่งาน</th><th>ลูกค้า</th><th>อุปกรณ์</th><th>อาการเสีย</th><th>ช่าง</th><th>วันที่แจ้ง</th><th>สถานะ</th><th>ค่าใช้จ่าย</th><th>ชำระเงิน</th><th></th></tr>
-${L.map(r=>`<tr><td><b>${r.no}</b></td><td>${esc(r.name)}</td><td>${esc(r.brand)} ${esc(r.model)}</td><td>${esc(r.symptom)}</td>
+function tbl(L,adm){return `<div class="tw"><table><tr><th>เลขที่งาน</th><th>ลูกค้า</th><th>แผนกวิชา</th><th>อุปกรณ์</th><th>อาการเสีย</th><th>ช่าง</th><th>วันที่แจ้ง</th><th>สถานะ</th><th>ค่าใช้จ่าย</th><th>ชำระเงิน</th><th></th></tr>
+${L.map(r=>`<tr><td><b>${r.no}</b></td><td>${esc(r.name)}</td><td><b>${esc(repairDepartment(r))}</b></td><td>${esc(r.brand)} ${esc(r.model)}</td><td>${esc(r.symptom)}</td>
 <td>${adm?`<select onchange="assign(${r.id},this.value)" style="min-width:130px"><option value="">— เลือกช่าง —</option>${techs().map(t=>`<option value="${t.id}" ${t.id==r.techId?'selected':''}>${esc(t.name)}</option>`).join('')}</select>`:esc(uname(r.techId))}</td>
-<td>${fd(r.createdAt)}</td><td>${bdg(r.status)}</td><td>${money(cost(r))}</td><td>${paymentBadge(r)}</td><td><button class="btn g s" onclick="go('detail',${r.id})">ดู${adm?'/แก้ไข':''}</button></td></tr>`).join('')||'<tr><td colspan=10 class="hint">ไม่พบข้อมูล</td></tr>'}</table></div>`}
+<td>${fd(r.createdAt)}</td><td>${bdg(r.status)}</td><td>${money(cost(r))}</td><td>${paymentBadge(r)}</td><td><button class="btn g s" onclick="go('detail',${r.id})">ดู${adm?'/แก้ไข':''}</button></td></tr>`).join('')||'<tr><td colspan=11 class="hint">ไม่พบข้อมูล</td></tr>'}</table></div>`}
 function assign(id,t){const r=D.repairs.find(x=>x.id==id);r.techId=t?+t:null;if(t){if(r.status=='new')setStatus(r,'accepted','Admin มอบหมายงานให้ '+uname(r.techId));notify(+t,'คุณได้รับมอบหมายงาน '+r.no)}DB.save();draw();toast('✔ มอบหมายช่างแล้ว')}
 function list(){let L=mine().slice().reverse(),q=S.q.toLowerCase();
- if(q)L=L.filter(r=>(r.no+r.name+r.brand+r.model+r.symptom).toLowerCase().includes(q));if(S.f)L=L.filter(r=>r.status==S.f);if(S.t)L=L.filter(r=>r.techId==S.t);if(S.d)L=L.filter(r=>r.createdAt.slice(0,10)==S.d);
+ if(q)L=L.filter(r=>(r.no+r.name+repairDepartment(r)+r.brand+r.model+r.symptom).toLowerCase().includes(q));if(S.f)L=L.filter(r=>r.status==S.f);if(S.t)L=L.filter(r=>r.techId==S.t);if(S.d)L=L.filter(r=>r.createdAt.slice(0,10)==S.d);
  const n=Math.max(1,Math.ceil(L.length/6));S.pg=Math.min(S.pg,n);const adm=S.user.role=='admin';
- return `<h1>${adm?'จัดการใบแจ้งซ่อม':'รายการงานซ่อม'}</h1><div class="card"><div class="bar"><input placeholder="ค้นหา เลขที่งาน / ลูกค้า / อาการ" value="${esc(S.q)}" oninput="S.q=this.value;S.pg=1;keep(this)">
+ return `<h1>${adm?'จัดการใบแจ้งซ่อม':'รายการงานซ่อม'}</h1><div class="card"><div class="bar"><input placeholder="ค้นหา เลขที่งาน / ลูกค้า / แผนกวิชา / อาการ" value="${esc(S.q)}" oninput="S.q=this.value;S.pg=1;keep(this)">
 <select onchange="S.f=this.value;S.pg=1;draw()"><option value="">ทุกสถานะ</option>${Object.keys(ST).map(k=>`<option value="${k}" ${S.f==k?'selected':''}>${ST[k][0]}</option>`).join('')}</select>
 ${adm?`<select onchange="S.t=this.value;S.pg=1;draw()"><option value="">ทุกช่าง</option>${techs().map(t=>`<option value="${t.id}" ${S.t==t.id?'selected':''}>${esc(t.name)}</option>`).join('')}</select>`:''}
 <input type="date" value="${S.d}" onchange="S.d=this.value;S.pg=1;draw()"></div>${tbl(L.slice((S.pg-1)*6,S.pg*6),adm)}
@@ -459,20 +461,20 @@ function keep(el){const p=el.selectionStart;draw();const i=document.querySelecto
 let TMP=[];
 function readImgs(inp,cb){[...inp.files].forEach(f=>{if(f.size>400000)return alert(f.name+' ใหญ่เกิน 400KB');const fr=new FileReader();fr.onload=()=>cb(fr.result);fr.readAsDataURL(f)})}
 function newForm(){const u=S.user;return `<h1>แจ้งซ่อมใหม่</h1><div class="card"><div class="f2"><div><label>ชื่อผู้แจ้ง</label><input id="n1" value="${esc(u.name)}"></div><div><label>เบอร์โทรศัพท์</label><input id="n2" value="${esc(u.phone)}"></div>
-<div><label>ประเภทอุปกรณ์</label><select id="n3">${TYPES.map(t=>`<option>${t}</option>`).join('')}</select></div><div><label>ยี่ห้อ</label><input id="n4"></div><div><label>รุ่น</label><input id="n5"></div><div><label>Serial Number</label><input id="n6"></div></div>
+<div><label>ประเภทอุปกรณ์</label><select id="n3">${TYPES.map(t=>`<option>${t}</option>`).join('')}</select></div><div><label>แผนกวิชา <span style="color:var(--bad)">*</span></label><select id="n10" required><option value="" selected disabled>— กรุณาเลือกแผนกวิชา —</option>${DEPARTMENTS.map(d=>`<option value="${esc(d)}">${esc(d)}</option>`).join('')}</select><small class="hint">จำเป็นต้องเลือกแผนกวิชาก่อนส่งใบแจ้งซ่อม</small></div><div><label>ยี่ห้อ</label><input id="n4"></div><div><label>รุ่น</label><input id="n5"></div><div><label>Serial Number</label><input id="n6"></div></div>
 <label>อาการเสีย *</label><input id="n7"><label>รายละเอียดเพิ่มเติม</label><textarea id="n8" rows="3"></textarea>
 <label>อัปโหลดรูปภาพ (ไม่เกิน 400KB ต่อรูป)</label><input type="file" accept="image/*" multiple onchange="TMP=[];readImgs(this,d=>{TMP.push(d);$('pv').innerHTML+='<img src='+d+'>'})"><div class="imgs" id="pv" style="margin-top:8px"></div>
 <label>วันที่ต้องการนำเครื่องเข้าซ่อม</label><input id="n9" type="date"><br><button class="btn" onclick="submitNew()">ส่งใบแจ้งซ่อม</button></div>`}
 function setStatus(r,s,note){r.status=s;r.history.push({status:s,at:new Date().toISOString(),note:note||''})}
-function submitNew(){if(!v('n7').trim()||!v('n4').trim())return alert('กรอกยี่ห้อและอาการเสีย');const id=Date.now(),no='JOB-2026-'+String(id).slice(-8);D.seq.r=Math.max(D.seq.r,id+1);
-const r={id,no,customerId:S.user.id,techId:null,name:v('n1'),phone:v('n2'),type:v('n3'),brand:v('n4'),model:v('n5'),serial:v('n6'),symptom:v('n7'),detail:v('n8'),images:TMP,before:[],after:[],date:v('n9'),createdAt:new Date().toISOString(),status:'new',diagnosis:'',cause:'',fix:'',parts:[],labor:0,note:'',history:[]};
+function submitNew(){const department=v('n10').trim();if(!department||!DEPARTMENTS.includes(department))return alert('กรุณาเลือกแผนกวิชาก่อนส่งใบแจ้งซ่อม');if(!v('n7').trim()||!v('n4').trim())return alert('กรอกยี่ห้อและอาการเสีย');const id=Date.now(),no='JOB-2026-'+String(id).slice(-8);D.seq.r=Math.max(D.seq.r,id+1);
+const r={id,no,customerId:S.user.id,techId:null,name:v('n1'),phone:v('n2'),department,type:v('n3'),brand:v('n4'),model:v('n5'),serial:v('n6'),symptom:v('n7'),detail:v('n8'),images:TMP,before:[],after:[],date:v('n9'),createdAt:new Date().toISOString(),status:'new',diagnosis:'',cause:'',fix:'',parts:[],labor:0,note:'',history:[]};
  setStatus(r,'new','ลูกค้าส่งใบแจ้งซ่อม');D.repairs.push(r);D.users.filter(x=>x.role=='admin').forEach(a=>notify(a.id,'มีงานใหม่ '+no+' รอมอบหมายช่าง'));TMP=[];DB.save();go('detail',id);toast('✔ สร้างใบแจ้งซ่อมแล้ว: '+no);confetti()}
 /* ===== Detail ===== */
 function imgs(a){return a.length?`<div class="imgs">${a.map(s=>`<img src="${s}">`).join('')}</div>`:'<span class="hint">ไม่มีรูป</span>'}
 function detail(){const r=D.repairs.find(x=>x.id==S.id);if(!r)return'ไม่พบงาน';const role=S.user.role,edit=role!='customer';
  const tl=r.history.map(h=>`<div><b>${ST[h.status][0]}</b><br><small>${fd(h.at)}</small><br>${esc(h.note)}</div>`).join('');
  return `<button class="btn g s" onclick="go('list')">‹ กลับ</button><h1 style="margin-top:12px">${r.no} ${bdg(r.status)}</h1>
-${prog(r)}<div class="two"><div><div class="card"><h3>ข้อมูลอุปกรณ์</h3><p>ผู้แจ้ง: ${esc(r.name)} (${esc(r.phone)})<br>อุปกรณ์: ${esc(r.type)} ${esc(r.brand)} ${esc(r.model)}<br>Serial: ${esc(r.serial)||'-'}<br>อาการเสีย: ${esc(r.symptom)}<br>รายละเอียด: ${esc(r.detail)||'-'}<br>วันที่นำเข้าซ่อม: ${fd(r.date)}<br>ช่างผู้รับผิดชอบ: ${esc(uname(r.techId))}</p>${imgs(r.images)}</div>
+${prog(r)}<div class="two"><div><div class="card"><h3>ข้อมูลใบแจ้งซ่อม</h3><p>ผู้แจ้ง: ${esc(r.name)} (${esc(r.phone)})<br><b>แผนกวิชา: ${esc(repairDepartment(r))}</b><br>อุปกรณ์: ${esc(r.type)} ${esc(r.brand)} ${esc(r.model)}<br>Serial: ${esc(r.serial)||'-'}<br>อาการเสีย: ${esc(r.symptom)}<br>รายละเอียด: ${esc(r.detail)||'-'}<br>วันที่นำเข้าซ่อม: ${fd(r.date)}<br>ช่างผู้รับผิดชอบ: ${esc(uname(r.techId))}</p>${imgs(r.images)}</div>
 <div class="card"><h3>ผลการซ่อมและค่าใช้จ่าย</h3><p>อาการที่ตรวจพบ: ${esc(r.diagnosis)||'-'}<br>สาเหตุ: ${esc(r.cause)||'-'}<br>วิธีแก้ไข: ${esc(r.fix)||'-'}<br>หมายเหตุ: ${esc(r.note)||'-'}</p>
 <table>${r.parts.map(p=>`<tr><td>${esc(p.name)}</td><td align=right>${money(p.price)}</td></tr>`).join('')}<tr><td>ค่าแรง</td><td align=right>${money(r.labor)}</td></tr><tr><td><b>รวม</b></td><td align=right><b>${money(cost(r))}</b></td></tr></table>
 <h3 style="margin-top:12px">ก่อนซ่อม</h3>${imgs(r.before)}<h3 style="margin-top:12px">หลังซ่อม</h3>${imgs(r.after)}</div></div>
