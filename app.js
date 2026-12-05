@@ -136,7 +136,7 @@ function payInfo(r){
  const p=r.payment;
  if(!['unpaid','pending_verify','paid','rejected'].includes(p.status))p.status='unpaid';
  p.amount=cost(r);p.slipUrl=typeof p.slipUrl==='string'?p.slipUrl:'';
- p.paidAt=typeof p.paidAt==='string'?p.paidAt:'';p.note=typeof p.note==='string'?p.note:'';
+ p.paidAt=typeof p.paidAt==='string'?p.paidAt:'';p.submittedAt=typeof p.submittedAt==='string'?p.submittedAt:'';p.note=typeof p.note==='string'?p.note:'';
  return p;
 }
 function crc16ccitt(input) {
@@ -230,7 +230,7 @@ function adminSlipActions(r){return `<div class="pay-admin-actions"><button clas
 function paymentPanel(r,role){
  const p=payInfo(r),admin=role==='admin';if(cost(r)<=0)return'';
  if(p.status==='paid')return `<div class="card pay-card"><h3>การชำระเงิน <span class="bd ok">จ่ายแล้ว</span></h3><p>ยอดชำระ: <b>${money(p.amount)}</b><br>วันที่ชำระ: ${fd(p.paidAt)}</p>${p.slipUrl?`<div class="imgs"><img src="${esc(p.slipUrl)}" alt="หลักฐานการชำระเงิน"></div>`:'<span class="hint">ไม่มี URL สลิปแนบไว้</span>'}</div>`;
- if(p.status==='pending_verify')return `<div class="card pay-card"><h3>การชำระเงิน <span class="bd w">รอตรวจสอบสลิป</span></h3><p>ยอดชำระ: <b>${money(p.amount)}</b></p>${p.slipUrl?`<div class="imgs"><img src="${esc(p.slipUrl)}" alt="สลิปที่รอตรวจสอบ"></div>`:''}${p.note?`<p class="hint">${esc(p.note)}</p>`:''}${admin?adminSlipActions(r):''}</div>`;
+ if(p.status==='pending_verify')return `<div class="card pay-card"><h3>การชำระเงิน <span class="bd w">รอตรวจสอบสลิป</span></h3><p>ยอดชำระ: <b>${money(p.amount)}</b><br>วันที่ส่งสลิป: ${fd(p.submittedAt)}</p>${p.slipUrl?`<div class="imgs"><img src="${esc(p.slipUrl)}" alt="สลิปที่รอตรวจสอบ"></div>`:''}${p.note?`<p class="hint">${esc(p.note)}</p>`:''}${admin?adminSlipActions(r):''}</div>`;
  if(r.status!=='done')return `<div class="card pay-card"><h3>การชำระเงิน</h3><span class="bd w">ยังไม่สามารถชำระเงินได้</span><p>ระบบจะเปิดให้ชำระเงินเมื่อช่างดำเนินการซ่อมเสร็จสิ้นและเปลี่ยนสถานะงานเป็น <b>“ซ่อมเสร็จ”</b> เท่านั้น ขณะนี้กรุณารอช่างดำเนินการให้เสร็จสิ้นก่อน</p>${p.status==='rejected'&&p.note?`<p class="pay-error">เหตุผลที่ปฏิเสธ: ${esc(p.note)}</p>`:''}</div>`;
  if(admin&&p.status==='rejected')return `<div class="card pay-card"><h3>หลักฐานการชำระเงิน (สลิป) <span class="bd x">สลิปไม่ผ่าน</span></h3><p>ยอดที่ต้องชำระ: <b>${money(cost(r))}</b></p>${p.slipUrl?`<div class="imgs"><img src="${esc(p.slipUrl)}" alt="สลิปที่ถูกปฏิเสธ"></div>`:''}<p class="pay-error">เหตุผลที่ปฏิเสธ: ${esc(p.note||'-')}</p></div>`;
  if(admin)return `<div class="card pay-card"><h3>การชำระเงิน</h3><span class="bd w">รอชำระ</span><p>ยอดที่ต้องชำระ: <b>${money(cost(r))}</b></p></div>`;
@@ -247,29 +247,74 @@ function compressPaymentSlip(file){
  img.onload=async()=>{try{const scale=Math.min(1,1600/Math.max(img.naturalWidth,img.naturalHeight)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));const ctx=canvas.getContext('2d');if(!ctx)throw new Error('เบราว์เซอร์ไม่รองรับการปรับรูปภาพ');ctx.drawImage(img,0,0,canvas.width,canvas.height);const blob=await new Promise((res,rej)=>canvas.toBlob(b=>b?res(b):rej(new Error('แปลงรูปภาพไม่สำเร็จ')),'image/jpeg',.82));resolve(blob)}catch(e){reject(e)}finally{URL.revokeObjectURL(url)}};
  img.onerror=()=>{URL.revokeObjectURL(url);reject(new Error('เปิดไฟล์สลิปไม่สำเร็จ'))};img.src=url});
 }
+async function updatePaymentViaRpc(r,action,slipUrl=null,reason=null){
+ const {data,error}=await sb.rpc('fixit_update_repair_payment',{
+  p_repair_id:Number(r.id),p_action:action,p_slip_url:slipUrl,p_reason:reason
+ });
+ if(error)throw error;
+ if(!data||typeof data!=='object')throw new Error('ฐานข้อมูลไม่ส่งข้อมูลการชำระเงินกลับมา กรุณาตรวจสอบ RPC fixit_update_repair_payment');
+ // RPC แก้เฉพาะ payload.payment และ history แล้ว จึงอัปเดต snapshot ด้วย
+ // เพื่อไม่ให้ DB.push พยายาม UPDATE แถว repairs ซ้ำด้วยสิทธิ์ลูกค้า
+ r.payment=data.payment||r.payment;
+ r.history=Array.isArray(data.history)?data.history:(r.history||[]);
+ DB.lastData=JSON.stringify(D);
+ return r;
+}
 async function submitPayment(id){
- if(PAYBUSY)return;const r=D.repairs.find(x=>x.id==id);if(!r||r.status!=='done'||cost(r)<=0)return alert('ชำระเงินได้เฉพาะงานที่ซ่อมเสร็จและมียอดค่าใช้จ่ายเท่านั้น');
- const p=payInfo(r);if(p.status==='paid'||p.status==='pending_verify')return alert('รายการนี้ส่งสลิปแล้วหรือชำระเงินแล้ว');
- const f=PAYFILE||($('paymentSlipFile')&&$('paymentSlipFile').files[0]);if(!f)return alert('กรุณาเลือกไฟล์สลิปก่อนส่ง');
- PAYBUSY=true;const btn=document.querySelector('.pay-submit');if(btn){btn.disabled=true;btn.textContent='กำลังอัปโหลด...'}
+ if(PAYBUSY)return;
+ const r=D.repairs.find(x=>x.id==id);
+ if(!r||S.user.role!=='customer'||r.customerId!=S.user.id||r.status!=='done'||cost(r)<=0)
+  return alert('ชำระเงินได้เฉพาะเจ้าของงานที่งานซ่อมเสร็จและมียอดค่าใช้จ่ายเท่านั้น');
+ const p=payInfo(r);
+ if(p.status==='paid'||p.status==='pending_verify')return alert('รายการนี้ส่งสลิปแล้วหรือชำระเงินแล้ว');
+ const f=PAYFILE||($('paymentSlipFile')&&$('paymentSlipFile').files[0]);
+ if(!f)return alert('กรุณาเลือกไฟล์สลิปก่อนส่ง');
+ PAYBUSY=true;const btn=document.querySelector('.pay-submit');
+ if(btn){btn.disabled=true;btn.textContent='กำลังอัปโหลด...'}
+ let uploadedPath=null;
  try{
-  const {data:{user},error:authError}=await sb.auth.getUser();if(authError)throw authError;if(!user)throw new Error('กรุณาเข้าสู่ระบบใหม่');
-  const blob=await compressPaymentSlip(f),path=`${r.id}_${Date.now()}.jpg`;
-  const {error:uploadError}=await sb.storage.from('slips').upload(path,blob,{contentType:'image/jpeg',upsert:false,cacheControl:'3600'});if(uploadError)throw uploadError;
-  const {data:{publicUrl}}=sb.storage.from('slips').getPublicUrl(path);
-  p.status='pending_verify';p.amount=cost(r);p.slipUrl=publicUrl;p.paidAt='';p.note='';
-  paymentHistory(r,'ลูกค้าแนบสลิปการชำระเงิน ยอด '+money(p.amount)+' รอแอดมินตรวจสอบ');
+  const {data:{user},error:authError}=await sb.auth.getUser();
+  if(authError)throw authError;if(!user)throw new Error('กรุณาเข้าสู่ระบบใหม่');
+  const blob=await compressPaymentSlip(f);
+  uploadedPath=`${r.id}_${Date.now()}.jpg`;
+  const {error:uploadError}=await sb.storage.from('slips').upload(uploadedPath,blob,{
+   contentType:'image/jpeg',upsert:false,cacheControl:'3600'
+  });
+  if(uploadError)throw uploadError;
+  const {data:{publicUrl}}=sb.storage.from('slips').getPublicUrl(uploadedPath);
+  await updatePaymentViaRpc(r,'submit',publicUrl,null);
   D.users.filter(u=>u.role==='admin'&&u.active!==false).forEach(a=>notify(a.id,`มีสลิปชำระเงินงาน ${r.no} รอตรวจสอบ`));
-  DB.save();PAYFILE=null;PAYPREVIEW='';toast('ส่งสลิปเรียบร้อย รอแอดมินตรวจสอบ');draw();
- }catch(e){alert('ส่งสลิปไม่สำเร็จ: '+(e.message||'กรุณาลองใหม่'))}finally{PAYBUSY=false}
+  DB.save();PAYFILE=null;PAYPREVIEW='';
+  const preview=$('paymentSlipPreview');if(preview)preview.innerHTML='';
+  toast('ส่งสลิปเรียบร้อย รอแอดมินตรวจสอบ');draw();
+ }catch(e){
+  // ถ้าอัปโหลดสำเร็จแต่ RPC บันทึกไม่ผ่าน ให้ลบไฟล์ที่ยังไม่มีรายการอ้างอิง
+  if(uploadedPath){try{await sb.storage.from('slips').remove([uploadedPath])}catch(cleanupError){console.warn('ลบสลิปที่บันทึกไม่สำเร็จไม่ได้:',cleanupError)}}
+  alert('ส่งสลิปไม่สำเร็จ: '+(e.message||'กรุณาลองใหม่'));
+ }finally{PAYBUSY=false}
 }
-function approveSlip(id){
- const r=D.repairs.find(x=>x.id==id);if(!r||S.user.role!=='admin')return;const p=payInfo(r);if(p.status!=='pending_verify')return alert('ไม่มีสลิปรอตรวจสอบ');
- p.status='paid';p.paidAt=new Date().toISOString();p.note='';paymentHistory(r,'แอดมินอนุมัติสลิป ยืนยันชำระเงินแล้ว '+money(p.amount));notify(r.customerId,`สลิปงาน ${r.no} ได้รับการอนุมัติแล้ว ชำระเงินเรียบร้อย`);DB.save();draw();toast('✔ อนุมัติการชำระเงินแล้ว');
+async function approveSlip(id){
+ const r=D.repairs.find(x=>x.id==id);
+ if(!r||S.user.role!=='admin')return;
+ if(payInfo(r).status!=='pending_verify')return alert('ไม่มีสลิปรอตรวจสอบ');
+ const btns=document.querySelectorAll('.pay-admin-actions button');btns.forEach(b=>b.disabled=true);
+ try{
+  await updatePaymentViaRpc(r,'approve',null,null);
+  notify(r.customerId,`สลิปงาน ${r.no} ได้รับการอนุมัติแล้ว ชำระเงินเรียบร้อย`);
+  DB.save();draw();toast('✔ อนุมัติการชำระเงินแล้ว');
+ }catch(e){btns.forEach(b=>b.disabled=false);alert('อนุมัติสลิปไม่สำเร็จ: '+(e.message||'กรุณาตรวจสอบสิทธิ์และ RPC'))}
 }
-function rejectSlip(id){
- const r=D.repairs.find(x=>x.id==id);if(!r||S.user.role!=='admin')return;const p=payInfo(r);if(p.status!=='pending_verify')return alert('ไม่มีสลิปรอตรวจสอบ');
- const reason=(v('slipRejectReason')||'ไม่สามารถยืนยันการชำระเงินได้').trim();p.status='rejected';p.note=reason;paymentHistory(r,'แอดมินปฏิเสธสลิป: '+reason);notify(r.customerId,`สลิปงาน ${r.no} ถูกปฏิเสธ: ${reason} กรุณาตรวจสอบและส่งใหม่`);DB.save();draw();toast('ปฏิเสธสลิปแล้ว');
+async function rejectSlip(id){
+ const r=D.repairs.find(x=>x.id==id);
+ if(!r||S.user.role!=='admin')return;
+ if(payInfo(r).status!=='pending_verify')return alert('ไม่มีสลิปรอตรวจสอบ');
+ const reason=(v('slipRejectReason')||'ไม่สามารถยืนยันการชำระเงินได้').trim();
+ const btns=document.querySelectorAll('.pay-admin-actions button');btns.forEach(b=>b.disabled=true);
+ try{
+  await updatePaymentViaRpc(r,'reject',null,reason);
+  notify(r.customerId,`สลิปงาน ${r.no} ถูกปฏิเสธ: ${reason} กรุณาตรวจสอบและส่งใหม่`);
+  DB.save();draw();toast('ปฏิเสธสลิปแล้ว');
+ }catch(e){btns.forEach(b=>b.disabled=false);alert('ปฏิเสธสลิปไม่สำเร็จ: '+(e.message||'กรุณาตรวจสอบสิทธิ์และ RPC'))}
 }
 
 const fd=s=>{if(!s)return'-';const z=/([zZ]|[+-]\d{2}:?\d{2})$/.test(s);const v=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(s)&&!z?s+'+07:00':s;const d=new Date(v);if(isNaN(d))return esc(s);return d.toLocaleString('th-TH',{timeZone:'Asia/Bangkok',day:'numeric',month:'short',year:'2-digit',hour:s.length>10?'2-digit':undefined,minute:s.length>10?'2-digit':undefined,hour12:false})}
