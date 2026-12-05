@@ -139,16 +139,82 @@ function payInfo(r){
  p.paidAt=typeof p.paidAt==='string'?p.paidAt:'';p.note=typeof p.note==='string'?p.note:'';
  return p;
 }
-function crc16ccitt(input){let crc=0xFFFF;for(let i=0;i<input.length;i++){crc^=input.charCodeAt(i)<<8;for(let j=0;j<8;j++)crc=(crc&0x8000)?((crc<<1)^0x1021):(crc<<1);crc&=0xFFFF}return crc.toString(16).toUpperCase().padStart(4,'0')}
-function tlv(id,value){const s=String(value);return id+String(s.length).padStart(2,'0')+s}
-function promptPayPayload(amount){
- let id=String(PROMPTPAY.id).replace(/[^0-9]/g,''),aid='';
- if(id.length===10&&id.startsWith('0'))aid='0066'+id.slice(1);else if(id.length===13)aid=id;else throw new Error('PromptPay ID ต้องเป็นเบอร์มือถือ 10 หลักหรือเลขบัตรประชาชน 13 หลัก');
- const tag=aid.length===13?'02':'01',merchant=tlv('00','A000000677010111')+tlv(tag,aid);
- let payload=tlv('00','01')+tlv('01','12')+tlv('29',merchant)+tlv('53','764')+tlv('58','TH');
- if(Number(amount)>0)payload+=tlv('54',Number(amount).toFixed(2));
- payload+='6304';return payload+crc16ccitt(payload);
+function crc16ccitt(input) {
+    let crc = 0xFFFF;
+
+    for (let i = 0; i < input.length; i++) {
+        crc ^= input.charCodeAt(i) << 8;
+
+        for (let j = 0; j < 8; j++) {
+            crc = (crc & 0x8000)
+                ? ((crc << 1) ^ 0x1021)
+                : (crc << 1);
+
+            crc &= 0xFFFF;
+        }
+    }
+
+    return crc.toString(16).toUpperCase().padStart(4, '0');
 }
+
+function tlv(id, value) {
+    const s = String(value);
+    return id + String(s.length).padStart(2, '0') + s;
+}
+
+function promptPayPayload(amount) {
+    // อ่านหมายเลข PromptPay
+    const rawId = String(PROMPTPAY.id).replace(/[^0-9]/g, '');
+
+    let proxyType = '';
+    let proxyValue = '';
+
+    // เบอร์มือถือไทย 10 หลัก ใช้ Subtag 01
+    // 0946588878 -> 0066946588878
+    if (/^0[0-9]{9}$/.test(rawId)) {
+        proxyType = '01';
+        proxyValue = '0066' + rawId.slice(1);
+    }
+
+    // เลขบัตรประชาชน 13 หลัก ใช้ Subtag 02
+    else if (/^[0-9]{13}$/.test(rawId)) {
+        proxyType = '02';
+        proxyValue = rawId;
+    }
+
+    else {
+        throw new Error(
+            'PromptPay ID ต้องเป็นเบอร์มือถือ 10 หลักที่ขึ้นต้นด้วย 0 หรือเลขบัตรประชาชน 13 หลัก'
+        );
+    }
+
+    // ตรวจสอบยอดเงิน
+    const value = Number(amount);
+
+    if (!Number.isFinite(value) || value <= 0) {
+        throw new Error('ยอดชำระเงินต้องมากกว่า 0 บาท');
+    }
+
+    // PromptPay AID
+    const merchantAccount =
+        tlv('00', 'A000000677010111') +
+        tlv(proxyType, proxyValue);
+
+    // สร้าง EMVCo QR Payload
+    let payload =
+        tlv('00', '01') +
+        tlv('01', '12') +
+        tlv('29', merchantAccount) +
+        tlv('53', '764') +
+        tlv('58', 'TH') +
+        tlv('54', value.toFixed(2));
+
+    // เพิ่ม CRC16
+    payload += '6304';
+
+    return payload + crc16ccitt(payload);
+}
+
 function paymentBadge(r){
  if(cost(r)<=0)return'';const p=payInfo(r),map={unpaid:['รอชำระ','w'],pending_verify:['รอตรวจสลิป','w'],paid:['จ่ายแล้ว','ok'],rejected:['สลิปไม่ผ่าน','x']},x=map[p.status];
  return `<span class="bd ${x[1]}">${x[0]}</span>`;
