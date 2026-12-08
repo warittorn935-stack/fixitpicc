@@ -41,35 +41,81 @@ const DB={
   S.user=D.users.find(x=>x.id===Number(me.id))||null;
  },
  save(){this.version++;this.dirty=true;clearTimeout(this.t);this.t=setTimeout(()=>this.push(),450)},
+ ackUser(id){
+  // A direct profiles UPDATE has already succeeded; advance only that user's cache baseline.
+  if(!this.lastData)return;
+  try{
+   const snapshot=JSON.parse(this.lastData),current=D.users.find(x=>Number(x.id)===Number(id));
+   if(!current)return;
+   snapshot.users=(snapshot.users||[]).map(x=>Number(x.id)===Number(id)?{...current}:x);
+   this.lastData=JSON.stringify(snapshot);
+  }catch(e){console.warn('Profile cache acknowledgement failed:',e)}
+ },
  async push(){
   if(this.syncing||!S.user)return;
   this.syncing=true;const version=this.version;
   try{
    const old=this.lastData?JSON.parse(this.lastData):{users:[],repairs:[],notifs:[]};
-   const oldMap=(a)=>new Map((a||[]).map(x=>[String(x.id),JSON.stringify(x)]));
+   const oldMap=a=>new Map((a||[]).map(x=>[String(x.id),JSON.stringify(x)]));
    const changed=(now,before)=>now.filter(x=>oldMap(before).get(String(x.id))!==JSON.stringify(x));
    const isAdmin=S.user.role==='admin';
-   const profileRows=(isAdmin?D.users:D.users.filter(x=>x.id===S.user.id)).map(x=>({id:x.id,name:x.name,email:x.email,role:x.role,phone:x.phone||'',active:x.active!==false,avatar:x.avatar||null,line_user_id:x.lineUserId||null,line_display_name:x.lineDisplayName||null,line_picture_url:x.linePictureUrl||null}));
-   for(const row of profileRows){const q=await sb.from('profiles').update(row).eq('id',row.id);if(q.error)throw q.error;}
-   const oldRepairMap=oldMap(old.repairs);const repairChanges=changed(D.repairs,old.repairs);
+   const acknowledged={users:[...(old.users||[])],repairs:[...(old.repairs||[])],notifs:[...(old.notifs||[])]};
+
+   // Profiles: only update records that differ from the last synchronized snapshot.
+   const profileChanges=changed(isAdmin?D.users:D.users.filter(x=>x.id===S.user.id),old.users);
+   for(const x of profileChanges){
+    const row={id:x.id,name:x.name,email:x.email,role:x.role,phone:x.phone||'',active:x.active!==false,avatar:x.avatar||null,line_user_id:x.lineUserId||null,line_display_name:x.lineDisplayName||null,line_picture_url:x.linePictureUrl||null};
+    try{
+     const q=await sb.from('profiles').update(row).eq('id',row.id).select('id').maybeSingle();
+     if(q.error)throw q.error;
+     if(!q.data)throw new Error('ไม่มีสิทธิ์ UPDATE แถว profiles นี้ หรือถูกปฏิเสธโดย RLS');
+     acknowledged.users=acknowledged.users.map(u=>Number(u.id)===Number(x.id)?{...x}:u);
+    }catch(e){
+     console.warn('profiles sync skipped:',e);
+     toast('⚠ บันทึกข้อมูลโปรไฟล์ไม่สำเร็จ กรุณาตรวจสอบสิทธิ์ profiles (RLS)');
+    }
+   }
+
+   // Repairs are isolated so profile/notification permission errors do not stop them.
+   const oldRepairMap=oldMap(old.repairs),repairChanges=changed(D.repairs,old.repairs);
    const repairInserts=repairChanges.filter(x=>!oldRepairMap.has(String(x.id))).map(x=>({id:x.id,customer_id:x.customerId,tech_id:x.techId,payload:x}));
    const repairUpdates=repairChanges.filter(x=>oldRepairMap.has(String(x.id)));
-   if(repairInserts.length){const q=await sb.from('repairs').insert(repairInserts);if(q.error)throw q.error;}
-   for(const x of repairUpdates){const q=await sb.from('repairs').update({customer_id:x.customerId,tech_id:x.techId,payload:x}).eq('id',x.id);if(q.error)throw q.error;}
-   const oldRepairIds=(old.repairs||[]).map(x=>String(x.id)),newRepairIds=D.repairs.map(x=>String(x.id));
-   const removedRepairs=oldRepairIds.filter(x=>!newRepairIds.includes(x));
-   if(removedRepairs.length&&isAdmin){const q=await sb.from('repairs').delete().in('id',removedRepairs);if(q.error)throw q.error;}
-   const oldNotifMap=oldMap(old.notifs);const notifChanges=changed(D.notifs,old.notifs);
+   try{
+    if(repairInserts.length){const q=await sb.from('repairs').insert(repairInserts);if(q.error)throw q.error;}
+    for(const x of repairUpdates){const q=await sb.from('repairs').update({customer_id:x.customerId,tech_id:x.techId,payload:x}).eq('id',x.id);if(q.error)throw q.error;}
+    const oldRepairIds=(old.repairs||[]).map(x=>String(x.id)),newRepairIds=D.repairs.map(x=>String(x.id));
+    const removedRepairs=oldRepairIds.filter(x=>!newRepairIds.includes(x));
+    if(removedRepairs.length&&isAdmin){const q=await sb.from('repairs').delete().in('id',removedRepairs);if(q.error)throw q.error;}
+    acknowledged.repairs=D.repairs.map(x=>({...x}));
+   }catch(e){
+    console.error('repairs sync error:',e);
+    toast('⚠ บันทึกข้อมูลงานซ่อมไม่สำเร็จ: '+(e.message||'ตรวจสอบสิทธิ์ฐานข้อมูล'));
+   }
+
+   // Notifications retain the original insert/update behavior for every role.
+   // RLS failures are isolated here and cannot abort profile/repair synchronization.
+   const oldNotifMap=oldMap(old.notifs),notifChanges=changed(D.notifs,old.notifs);
    const notifInserts=notifChanges.filter(x=>!oldNotifMap.has(String(x.id))).map(x=>({id:x.id,user_id:x.userId,payload:x}));
    const notifUpdates=notifChanges.filter(x=>oldNotifMap.has(String(x.id)));
-   if(notifInserts.length){const q=await sb.from('notifications').insert(notifInserts);if(q.error)throw q.error;}
-   for(const x of notifUpdates){const q=await sb.from('notifications').update({user_id:x.userId,payload:x}).eq('id',x.id);if(q.error)throw q.error;}
-   const oldNotifIds=(old.notifs||[]).map(x=>String(x.id)),newNotifIds=D.notifs.map(x=>String(x.id));
-   const removedNotifs=oldNotifIds.filter(x=>!newNotifIds.includes(x));
-   if(removedNotifs.length&&isAdmin){const q=await sb.from('notifications').delete().in('id',removedNotifs);if(q.error)throw q.error;}
-   if(version===this.version){this.dirty=false;this.lastData=JSON.stringify(D)}else{this.dirty=true;clearTimeout(this.t);this.t=setTimeout(()=>this.push(),250)}
-  }catch(e){console.error('Supabase save error:',e);toast('⚠ บันทึกข้อมูลไม่สำเร็จ: '+(e.message||'ตรวจสอบสิทธิ์ฐานข้อมูล'))}
-  finally{this.syncing=false}
+   try{
+    if(notifInserts.length){const q=await sb.from('notifications').insert(notifInserts);if(q.error)throw q.error;}
+    for(const x of notifUpdates){const q=await sb.from('notifications').update({user_id:x.userId,payload:x}).eq('id',x.id).select('id').maybeSingle();if(q.error)throw q.error;if(!q.data)throw new Error('ไม่มีสิทธิ์ UPDATE notifications หรือถูกปฏิเสธโดย RLS');}
+    const oldNotifIds=(old.notifs||[]).map(x=>String(x.id)),newNotifIds=D.notifs.map(x=>String(x.id));
+    const removedNotifs=oldNotifIds.filter(x=>!newNotifIds.includes(x));
+    if(removedNotifs.length&&isAdmin){const q=await sb.from('notifications').delete().in('id',removedNotifs);if(q.error)throw q.error;}
+    acknowledged.notifs=D.notifs.map(x=>({...x}));
+   }catch(e){
+    console.warn('notifications sync skipped:',e);
+    toast('⚠ บันทึกการแจ้งเตือนไม่สำเร็จ ('+S.user.role+') กรุณาตรวจสอบสิทธิ์ notifications (RLS) โดยข้อมูลส่วนอื่นยังทำงานต่อ');
+   }
+
+   this.lastData=JSON.stringify(acknowledged);
+   if(version===this.version)this.dirty=false;
+   else{this.dirty=true;clearTimeout(this.t);this.t=setTimeout(()=>this.push(),250)}
+  }catch(e){
+   console.error('Supabase save error:',e);
+   toast('⚠ บันทึกข้อมูลไม่สำเร็จ: '+(e.message||'ตรวจสอบสิทธิ์ฐานข้อมูล'));
+  }finally{this.syncing=false}
  },
  async sync(){if(this.dirty||this.syncing||document.hidden)return;try{const before=this.lastData;await this.pull();const incoming=JSON.stringify(D);if(before&&incoming!==before){this.pendingRender=true;const active=document.activeElement;const editing=active&&(active.tagName==='INPUT'||active.tagName==='TEXTAREA'||active.tagName==='SELECT'||active.isContentEditable);if(!editing&&!S.modal&&S.page!=='new'){if(S.user){const fresh=D.users.find(u=>u.id==S.user.id&&u.active);if(!fresh){await logout();toast('บัญชีนี้ถูกปิดใช้งานหรือไม่มีอยู่แล้ว')}else{S.user=fresh;draw()}}this.pendingRender=false}}}catch(e){console.warn('Supabase live sync:',e)}},
  startLive(){if(this.poll)clearInterval(this.poll);this.poll=setInterval(()=>this.sync(),10000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)this.sync()})},
@@ -112,7 +158,7 @@ function confetti(){const c=['#1d4ed8','#38bdf8','#f59e0b','#22c55e','#ef4444','
 function prog(r){const f=['new','accepted','checking','repairing','waiting_parts','done','returned'],p=r.status=='cancelled'?0:Math.round(f.indexOf(r.status)/6*100);return `<div class="card"><div class="hint" style="display:flex;justify-content:space-between"><span>ความคืบหน้างานซ่อม</span><b>${p}%</b></div><div class="prog"><i style="width:${p}%"></i></div></div>`}
 let LB=null;
 function lbApply(){const im=LB.el.querySelector('img');im.style.transform='translate('+LB.x+'px,'+LB.y+'px) scale('+LB.z+')';im.style.cursor=LB.z>1?'grab':'zoom-in';LB.el.querySelector('#lbz').textContent=Math.round(LB.z*100)+'%'}
-function lbShow(){const n=LB.list.length;LB.z=1;LB.x=LB.y=0;LB.el.querySelector('img').src=LB.list[LB.i];LB.el.querySelector('.lbc').textContent=n>1?(LB.i+1)+' / '+n:'';LB.el.querySelectorAll('.lbn').forEach(b=>b.style.display=n>1?'':'none');lbApply()}
+function lbShow(){const n=LB.list.length;LB.z=1;LB.x=LB.y=0;LB.el.querySelector('img').src=safeImageUrl(LB.list[LB.i])||'';LB.el.querySelector('.lbc').textContent=n>1?(LB.i+1)+' / '+n:'';LB.el.querySelectorAll('.lbn').forEach(b=>b.style.display=n>1?'':'none');lbApply()}
 function lbGo(d){const n=LB.list.length;LB.i=(LB.i+d+n)%n;lbShow()}
 function lbZ(d){if(!LB)return;if(d===0){LB.z=1}else LB.z=Math.min(5,Math.max(1,LB.z+d));if(LB.z==1)LB.x=LB.y=0;lbApply()}
 function lbClose(){if(!LB)return;const o=LB.el;LB=null;document.body.style.overflow='';o.classList.add('out');setTimeout(()=>o.remove(),200)}
@@ -231,18 +277,18 @@ function paymentHistory(r,note){r.history=r.history||[];r.history.push({status:r
 function adminSlipActions(r){return `<div class="pay-admin-actions"><button class="btn" onclick="approveSlip(${r.id})">อนุมัติสลิป (จ่ายแล้ว)</button><label>เหตุผลกรณีปฏิเสธสลิป</label><input id="slipRejectReason" maxlength="180" placeholder="ระบุเหตุผลสั้น ๆ"><button class="btn r" onclick="rejectSlip(${r.id})">ปฏิเสธสลิป</button></div>`}
 function paymentPanel(r,role){
  const p=payInfo(r),admin=role==='admin';if(cost(r)<=0)return'';
- if(p.status==='paid')return `<div class="card pay-card"><h3>การชำระเงิน <span class="bd ok">จ่ายแล้ว</span></h3><p>ยอดชำระ: <b>${money(p.amount)}</b><br>วันที่ชำระ: ${fd(p.paidAt)}</p>${p.slipUrl?`<div class="imgs"><img src="${esc(p.slipUrl)}" alt="หลักฐานการชำระเงิน"></div>`:'<span class="hint">ไม่มี URL สลิปแนบไว้</span>'}</div>`;
- if(p.status==='pending_verify')return `<div class="card pay-card"><h3>การชำระเงิน <span class="bd w">รอตรวจสอบสลิป</span></h3><p>ยอดชำระ: <b>${money(p.amount)}</b><br>วันที่ส่งสลิป: ${fd(p.submittedAt)}</p>${p.slipUrl?`<div class="imgs"><img src="${esc(p.slipUrl)}" alt="สลิปที่รอตรวจสอบ"></div>`:''}${p.note?`<p class="hint">${esc(p.note)}</p>`:''}${admin?adminSlipActions(r):''}</div>`;
+ if(p.status==='paid')return `<div class="card pay-card"><h3>การชำระเงิน <span class="bd ok">จ่ายแล้ว</span></h3><p>ยอดชำระ: <b>${money(p.amount)}</b><br>วันที่ชำระ: ${fd(p.paidAt)}</p>${p.slipUrl?`<div class="imgs"><img src="${imgSrc(p.slipUrl)}" alt="หลักฐานการชำระเงิน"></div>`:'<span class="hint">ไม่มี URL สลิปแนบไว้</span>'}</div>`;
+ if(p.status==='pending_verify')return `<div class="card pay-card"><h3>การชำระเงิน <span class="bd w">รอตรวจสอบสลิป</span></h3><p>ยอดชำระ: <b>${money(p.amount)}</b><br>วันที่ส่งสลิป: ${fd(p.submittedAt)}</p>${p.slipUrl?`<div class="imgs"><img src="${imgSrc(p.slipUrl)}" alt="สลิปที่รอตรวจสอบ"></div>`:''}${p.note?`<p class="hint">${esc(p.note)}</p>`:''}${admin?adminSlipActions(r):''}</div>`;
  if(r.status!=='done')return `<div class="card pay-card"><h3>การชำระเงิน</h3><span class="bd w">ยังไม่สามารถชำระเงินได้</span><p>ระบบจะเปิดให้ชำระเงินเมื่อช่างดำเนินการซ่อมเสร็จสิ้นและเปลี่ยนสถานะงานเป็น <b>“ซ่อมเสร็จ”</b> เท่านั้น ขณะนี้กรุณารอช่างดำเนินการให้เสร็จสิ้นก่อน</p>${p.status==='rejected'&&p.note?`<p class="pay-error">เหตุผลที่ปฏิเสธ: ${esc(p.note)}</p>`:''}</div>`;
- if(admin&&p.status==='rejected')return `<div class="card pay-card"><h3>หลักฐานการชำระเงิน (สลิป) <span class="bd x">สลิปไม่ผ่าน</span></h3><p>ยอดที่ต้องชำระ: <b>${money(cost(r))}</b></p>${p.slipUrl?`<div class="imgs"><img src="${esc(p.slipUrl)}" alt="สลิปที่ถูกปฏิเสธ"></div>`:''}<p class="pay-error">เหตุผลที่ปฏิเสธ: ${esc(p.note||'-')}</p></div>`;
+ if(admin&&p.status==='rejected')return `<div class="card pay-card"><h3>หลักฐานการชำระเงิน (สลิป) <span class="bd x">สลิปไม่ผ่าน</span></h3><p>ยอดที่ต้องชำระ: <b>${money(cost(r))}</b></p>${p.slipUrl?`<div class="imgs"><img src="${imgSrc(p.slipUrl)}" alt="สลิปที่ถูกปฏิเสธ"></div>`:''}<p class="pay-error">เหตุผลที่ปฏิเสธ: ${esc(p.note||'-')}</p></div>`;
  if(admin)return `<div class="card pay-card"><h3>การชำระเงิน</h3><span class="bd w">รอชำระ</span><p>ยอดที่ต้องชำระ: <b>${money(cost(r))}</b></p></div>`;
- return `<div class="card pay-card"><h3>ชำระค่าซ่อม ${paymentBadge(r)}</h3><p>ยอดที่ต้องชำระ</p><div class="pay-amount">${money(cost(r))}</div><div class="pay-qr-wrap"><div id="promptpayQr" aria-label="PromptPay QR Code"></div><div><b>PromptPay</b><p>${esc(PROMPTPAY.name)}</p><p>หมายเลข: ${esc(PROMPTPAY.id)}</p><p class="hint">สแกน QR เพื่อชำระเงินตามยอดที่ระบุไว้โดยอัตโนมัติ</p></div></div>${p.status==='rejected'?`<p class="pay-error">สลิปก่อนหน้าถูกปฏิเสธ: ${esc(p.note||'กรุณาส่งสลิปใหม่')}</p>`:''}<label>แนบสลิปการโอนเงิน</label><input id="paymentSlipFile" type="file" accept="image/jpeg,image/png,image/webp" onchange="previewPaymentSlip(this)"><div id="paymentSlipPreview" class="imgs" style="margin-top:8px">${PAYPREVIEW?`<img src="${PAYPREVIEW}" alt="ตัวอย่างสลิป">`:''}</div><button class="btn pay-submit" ${PAYBUSY?'disabled':''} onclick="submitPayment(${r.id})">${PAYBUSY?'กำลังอัปโหลด...':'ยืนยันการชำระเงินและส่งสลิป'}</button><p class="hint">หลังส่งสลิป ระบบจะเปลี่ยนเป็นรอตรวจสอบ และแอดมินจะตรวจสอบก่อนยืนยันการชำระเงิน</p></div>`;
+ return `<div class="card pay-card"><h3>ชำระค่าซ่อม ${paymentBadge(r)}</h3><p>ยอดที่ต้องชำระ</p><div class="pay-amount">${money(cost(r))}</div><div class="pay-qr-wrap"><div id="promptpayQr" aria-label="PromptPay QR Code"></div><div><b>PromptPay</b><p>${esc(PROMPTPAY.name)}</p><p>หมายเลข: ${esc(PROMPTPAY.id)}</p><p class="hint">สแกน QR เพื่อชำระเงินตามยอดที่ระบุไว้โดยอัตโนมัติ</p></div></div>${p.status==='rejected'?`<p class="pay-error">สลิปก่อนหน้าถูกปฏิเสธ: ${esc(p.note||'กรุณาส่งสลิปใหม่')}</p>`:''}<label>แนบสลิปการโอนเงิน</label><input id="paymentSlipFile" type="file" accept="image/jpeg,image/png,image/webp" onchange="previewPaymentSlip(this)"><div id="paymentSlipPreview" class="imgs" style="margin-top:8px">${PAYPREVIEW?`<img src="${imgSrc(PAYPREVIEW)}" alt="ตัวอย่างสลิป">`:''}</div><button class="btn pay-submit" ${PAYBUSY?'disabled':''} onclick="submitPayment(${r.id})">${PAYBUSY?'กำลังอัปโหลด...':'ยืนยันการชำระเงินและส่งสลิป'}</button><p class="hint">หลังส่งสลิป ระบบจะเปลี่ยนเป็นรอตรวจสอบ และแอดมินจะตรวจสอบก่อนยืนยันการชำระเงิน</p></div>`;
 }
 function previewPaymentSlip(inp){
  const f=inp.files&&inp.files[0];if(!f)return;
  if(!['image/jpeg','image/png','image/webp'].includes(f.type)){alert('รองรับเฉพาะ JPG, PNG และ WEBP');inp.value='';return}
  if(f.size>10*1024*1024){alert('ไฟล์ต้องมีขนาดไม่เกิน 10 MB');inp.value='';return}
- PAYFILE=f;PAYPREVIEW=URL.createObjectURL(f);const box=$('paymentSlipPreview');if(box)box.innerHTML=`<img src="${PAYPREVIEW}" alt="ตัวอย่างสลิป">`;
+ PAYFILE=f;PAYPREVIEW=URL.createObjectURL(f);const box=$('paymentSlipPreview');if(box)box.innerHTML=`<img src="${imgSrc(PAYPREVIEW)}" alt="ตัวอย่างสลิป">`;
 }
 function compressPaymentSlip(file){
  return new Promise((resolve,reject)=>{const url=URL.createObjectURL(file),img=new Image();
@@ -321,7 +367,9 @@ async function rejectSlip(id){
 
 const fd=s=>{if(!s)return'-';const z=/([zZ]|[+-]\d{2}:?\d{2})$/.test(s);const v=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(s)&&!z?s+'+07:00':s;const d=new Date(v);if(isNaN(d))return esc(s);return d.toLocaleString('th-TH',{timeZone:'Asia/Bangkok',day:'numeric',month:'short',year:'2-digit',hour:s.length>10?'2-digit':undefined,minute:s.length>10?'2-digit':undefined,hour12:false})}
 const bdg=s=>`<span class="bd ${ST[s][1]}${['checking','repairing','waiting_parts'].includes(s)?' live':''}">${ST[s][0]}</span>`;
-const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const safeImageUrl=s=>{const v=String(s??'').trim();return /^(https?:\/\/[^\s"'<>]+|data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+|blob:https?:\/\/[^\s"'<>]+)$/i.test(v)?v:''};
+const imgSrc=s=>esc(safeImageUrl(s));
 const uname=id=>(D.users.find(u=>u.id==id)||{name:'— ยังไม่มอบหมาย —'}).name;
 const techs=()=>D.users.filter(u=>u.role=='technician'&&u.active);
 function notify(uid,text){const nid=Date.now()*1000+Math.floor(Math.random()*1000);D.notifs.unshift({id:nid,userId:uid,text,read:false,at:new Date().toISOString()});D.seq.n=Math.max(D.seq.n,nid+1)}
@@ -435,8 +483,8 @@ function dash(){const L=mine(),c=s=>L.filter(r=>s.includes(r.status)).length,cu=
 <div class="grid">${stat('งานทั้งหมด',L.length)}${stat(cu?'รอดำเนินการ':'งานใหม่',c(['new','accepted']))}${stat('กำลังซ่อม',c(['checking','repairing']))}${stat('รออะไหล่',c(['waiting_parts']))}${stat('ซ่อมเสร็จแล้ว',c(['done','returned']))}</div>
 <div class="card"><h3>งานล่าสุด</h3>${tbl(L.slice().reverse().slice(0,5))}</div>`}
 function monthly(f){const m={};D.repairs.forEach(r=>{const k=r.createdAt.slice(0,7);m[k]=(m[k]||0)+f(r)});return Object.entries(m).sort()}
-function barsV(e){const mx=Math.max(1,...e.map(x=>x[1]));return `<div class="bars">${e.map(x=>`<div><i style="height:${x[1]/mx*100}px"></i>${x[1]}<br>${x[0].slice(5)}</div>`).join('')}</div>`}
-function hbar(e){const mx=Math.max(1,...e.map(x=>x[1]));return e.map(x=>`<div class="hb"><span>${x[0]}</span><i style="width:${x[1]/mx*55}%"></i>${x[1]}</div>`).join('')}
+function barsV(e){const mx=Math.max(1,...e.map(x=>x[1]));return `<div class="bars">${e.map(x=>`<div><i style="height:${x[1]/mx*100}px"></i>${x[1]}<br>${esc(x[0].slice(5))}</div>`).join('')}</div>`}
+function hbar(e){const mx=Math.max(1,...e.map(x=>x[1]));return e.map(x=>`<div class="hb"><span>${esc(x[0])}</span><i style="width:${x[1]/mx*55}%"></i>${x[1]}</div>`).join('')}
 function cnt(f){const m={};D.repairs.forEach(r=>{const k=f(r);m[k]=(m[k]||0)+1});return Object.entries(m).sort((a,b)=>b[1]-a[1])}
 function adminDash(){const R=D.repairs,c=s=>R.filter(r=>s.includes(r.status)).length,rev=R.filter(r=>payInfo(r).status==='paid').reduce((a,r)=>a+cost(r),0);
  return `<h1>ภาพรวมระบบ</h1><div class="grid">${stat('งานทั้งหมด',R.length)}${stat('งานใหม่',c(['new']))}${stat('กำลังซ่อม',c(['accepted','checking','repairing']))}${stat('รออะไหล่',c(['waiting_parts']))}${stat('ซ่อมเสร็จ',c(['done','returned']))}${stat('ยกเลิก',c(['cancelled']))}${stat('รายได้รวม',money(rev))}</div>
@@ -444,7 +492,7 @@ function adminDash(){const R=D.repairs,c=s=>R.filter(r=>s.includes(r.status)).le
 <div class="card"><h3>ประเภทอุปกรณ์ที่เสียบ่อย</h3>${hbar(cnt(r=>r.type||'ไม่ระบุ'))}</div><div class="card"><h3>สถานะงานซ่อม</h3>${hbar(cnt(r=>ST[r.status][0]))}</div></div>`}
 /* ===== List / table ===== */
 function tbl(L,adm){return `<div class="tw"><table><tr><th>เลขที่งาน</th><th>ลูกค้า</th><th>แผนกวิชา</th><th>อุปกรณ์</th><th>อาการเสีย</th><th>ช่าง</th><th>วันที่แจ้ง</th><th>สถานะ</th><th>ค่าใช้จ่าย</th><th>ชำระเงิน</th><th></th></tr>
-${L.map(r=>`<tr><td><b>${r.no}</b></td><td>${esc(r.name)}</td><td><b>${esc(repairDepartment(r))}</b></td><td>${esc(r.type||'-')} ${esc(r.brand)} ${esc(r.model)}</td><td>${esc(r.symptom)}</td>
+${L.map(r=>`<tr><td><b>${esc(r.no)}</b></td><td>${esc(r.name)}</td><td><b>${esc(repairDepartment(r))}</b></td><td>${esc(r.type||'-')} ${esc(r.brand)} ${esc(r.model)}</td><td>${esc(r.symptom)}</td>
 <td>${adm?`<select onchange="assign(${r.id},this.value)" style="min-width:130px"><option value="">— เลือกช่าง —</option>${techs().map(t=>`<option value="${t.id}" ${t.id==r.techId?'selected':''}>${esc(t.name)}</option>`).join('')}</select>`:esc(uname(r.techId))}</td>
 <td>${fd(r.createdAt)}</td><td>${bdg(r.status)}</td><td>${money(cost(r))}</td><td>${paymentBadge(r)}</td><td><button class="btn g s" onclick="go('detail',${r.id})">ดู${adm?'/แก้ไข':''}</button></td></tr>`).join('')||'<tr><td colspan=11 class="hint">ไม่พบข้อมูล</td></tr>'}</table></div>`}
 function assign(id,t){const r=D.repairs.find(x=>x.id==id);r.techId=t?+t:null;if(t){if(r.status=='new')setStatus(r,'accepted','Admin มอบหมายงานให้ '+uname(r.techId));notify(+t,'คุณได้รับมอบหมายงาน '+r.no)}DB.save();draw();toast('✔ มอบหมายช่างแล้ว')}
@@ -459,21 +507,22 @@ ${adm?`<select onchange="S.t=this.value;S.pg=1;draw()"><option value="">ทุ�
 function keep(el){const p=el.selectionStart;draw();const i=document.querySelector('.bar input');i.focus();i.setSelectionRange(p,p)}
 /* ===== New repair ===== */
 let TMP=[];
-function readImgs(inp,cb){[...inp.files].forEach(f=>{if(f.size>400000)return alert(f.name+' ใหญ่เกิน 400KB');const fr=new FileReader();fr.onload=()=>cb(fr.result);fr.readAsDataURL(f)})}
+function readImgs(inp,cb){[...inp.files].forEach(f=>{if(!['image/jpeg','image/png','image/webp','image/gif'].includes(f.type))return alert(f.name+' ต้องเป็นไฟล์ JPG, PNG, WEBP หรือ GIF');if(f.size>400000)return alert(f.name+' ใหญ่เกิน 400KB');const fr=new FileReader();fr.onload=()=>{if(typeof fr.result==='string'&&/^data:image\/(?:jpeg|png|webp|gif);base64,/i.test(fr.result))cb(fr.result);else alert('ไฟล์รูปภาพไม่ถูกต้อง')};fr.onerror=()=>alert('อ่านไฟล์รูปภาพไม่สำเร็จ');fr.readAsDataURL(f)})}
+function appendRepairPreview(data){const box=$('pv');if(!box)return;const src=safeImageUrl(data);if(!src)return;const img=document.createElement('img');img.src=src;img.alt='ตัวอย่างรูปประกอบ';box.appendChild(img)}
 function newForm(){const u=S.user;return `<h1>แจ้งซ่อมใหม่</h1><div class="card"><div class="f2"><div><label>ชื่อผู้แจ้ง</label><input id="n1" value="${esc(u.name)}"></div><div><label>เบอร์โทรศัพท์</label><input id="n2" value="${esc(u.phone)}"></div>
 <div><label>ประเภทอุปกรณ์</label><input id="n3" type="text" required placeholder="ระบุอุปกรณ์ที่จะแจ้งซ่อม"></div><div><label>แผนกวิชา <span style="color:var(--bad)">*</span></label><select id="n10" required><option value="" selected disabled>— กรุณาเลือกแผนกวิชา —</option>${DEPARTMENTS.map(d=>`<option value="${esc(d)}">${esc(d)}</option>`).join('')}</select><small class="hint">จำเป็นต้องเลือกแผนกวิชาก่อนส่งใบแจ้งซ่อม</small></div><div><label>ยี่ห้อ</label><input id="n4"></div><div><label>รุ่น</label><input id="n5"></div><div><label>Serial Number</label><input id="n6"></div></div>
 <label>อาการเสีย *</label><input id="n7"><label>รายละเอียดเพิ่มเติม</label><textarea id="n8" rows="3"></textarea>
-<label>อัปโหลดรูปภาพ (ไม่เกิน 400KB ต่อรูป)</label><input type="file" accept="image/*" multiple onchange="TMP=[];readImgs(this,d=>{TMP.push(d);$('pv').innerHTML+='<img src='+d+'>'})"><div class="imgs" id="pv" style="margin-top:8px"></div>
+<label>อัปโหลดรูปภาพ (ไม่เกิน 400KB ต่อรูป)</label><input type="file" accept="image/*" multiple onchange="TMP=[];$('pv').replaceChildren();readImgs(this,d=>{TMP.push(d);appendRepairPreview(d)})"><div class="imgs" id="pv" style="margin-top:8px"></div>
 <label>วันที่ต้องการนำเครื่องเข้าซ่อม</label><input id="n9" type="date"><br><button class="btn" onclick="submitNew()">ส่งใบแจ้งซ่อม</button></div>`}
 function setStatus(r,s,note){r.status=s;r.history.push({status:s,at:new Date().toISOString(),note:note||''})}
 function submitNew(){const department=v('n10').trim();if(!department||!DEPARTMENTS.includes(department))return alert('กรุณาเลือกแผนกวิชาก่อนส่งใบแจ้งซ่อม');if(!v('n3').trim())return alert('กรุณาระบุประเภทอุปกรณ์');if(!v('n7').trim()||!v('n4').trim())return alert('กรอกยี่ห้อและอาการเสีย');const id=Date.now(),no='JOB-2026-'+String(id).slice(-8);D.seq.r=Math.max(D.seq.r,id+1);
 const r={id,no,customerId:S.user.id,customerLineUserId:S.user.lineUserId||'',techId:null,name:v('n1'),phone:v('n2'),department,type:v('n3'),brand:v('n4'),model:v('n5'),serial:v('n6'),symptom:v('n7'),detail:v('n8'),images:TMP,before:[],after:[],date:v('n9'),createdAt:new Date().toISOString(),status:'new',diagnosis:'',cause:'',fix:'',parts:[],labor:0,note:'',history:[]};
  setStatus(r,'new','ลูกค้าส่งใบแจ้งซ่อม');D.repairs.push(r);D.users.filter(x=>x.role=='admin').forEach(a=>notify(a.id,'มีงานใหม่ '+no+' รอมอบหมายช่าง'));TMP=[];DB.save();go('detail',id);toast('✔ สร้างใบแจ้งซ่อมแล้ว: '+no);confetti()}
 /* ===== Detail ===== */
-function imgs(a){return a.length?`<div class="imgs">${a.map(s=>`<img src="${s}">`).join('')}</div>`:'<span class="hint">ไม่มีรูป</span>'}
+function imgs(a){return a.length?`<div class="imgs">${a.map(s=>`<img src="${imgSrc(s)}" alt="รูปประกอบงาน">`).join('')}</div>`:'<span class="hint">ไม่มีรูป</span>'}
 function detail(){const r=D.repairs.find(x=>x.id==S.id);if(!r)return'ไม่พบงาน';const role=S.user.role,edit=role!='customer';
  const tl=r.history.map(h=>`<div><b>${ST[h.status][0]}</b><br><small>${fd(h.at)}</small><br>${esc(h.note)}</div>`).join('');
- return `<button class="btn g s" onclick="go('list')">‹ กลับ</button><h1 style="margin-top:12px">${r.no} ${bdg(r.status)}</h1>
+ return `<button class="btn g s" onclick="go('list')">‹ กลับ</button><h1 style="margin-top:12px">${esc(r.no)} ${bdg(r.status)}</h1>
 ${prog(r)}<div class="two"><div><div class="card"><h3>ข้อมูลใบแจ้งซ่อม</h3><p>ผู้แจ้ง: ${esc(r.name)} (${esc(r.phone)})<br><b>แผนกวิชา: ${esc(repairDepartment(r))}</b><br>อุปกรณ์: ${esc(r.type||'-')} ${esc(r.brand)} ${esc(r.model)}<br>Serial: ${esc(r.serial)||'-'}<br>อาการเสีย: ${esc(r.symptom)}<br>รายละเอียด: ${esc(r.detail)||'-'}<br>วันที่นำเข้าซ่อม: ${fd(r.date)}<br>ช่างผู้รับผิดชอบ: ${esc(uname(r.techId))}</p>${imgs(r.images)}</div>
 <div class="card"><h3>ผลการซ่อมและค่าใช้จ่าย</h3><p>อาการที่ตรวจพบ: ${esc(r.diagnosis)||'-'}<br>สาเหตุ: ${esc(r.cause)||'-'}<br>วิธีแก้ไข: ${esc(r.fix)||'-'}<br>หมายเหตุ: ${esc(r.note)||'-'}</p>
 <table>${r.parts.map(p=>`<tr><td>${esc(p.name)}</td><td align=right>${money(p.price)}</td></tr>`).join('')}<tr><td>ค่าแรง</td><td align=right>${money(r.labor)}</td></tr><tr><td><b>รวม</b></td><td align=right><b>${money(cost(r))}</b></td></tr></table>
@@ -497,12 +546,12 @@ function delJob(id){if(confirm('ลบงานนี้?')){D.repairs=D.repairs
 function avatarHTML(u,size=38){
  const initials=String(u.name||'?').trim().split(/\s+/).slice(0,2).map(x=>x[0]||'').join('').toUpperCase()||'?';
  return u.avatar
-  ? `<img class="avatar" style="width:${size}px;height:${size}px" src="${u.avatar}" alt="รูปประจำตัว ${esc(u.name)}">`
+  ? `<img class="avatar" style="width:${size}px;height:${size}px" src="${imgSrc(u.avatar)}" alt="รูปประจำตัว ${esc(u.name)}">`
   : `<span class="avatar" style="width:${size}px;height:${size}px">${esc(initials)}</span>`;
 }
 function users(){let L=D.users,q=S.q.toLowerCase();if(q)L=L.filter(u=>(u.name+u.email).toLowerCase().includes(q));if(S.f)L=L.filter(u=>u.role==S.f);
  return `<h1>จัดการผู้ใช้งาน</h1><div class="card"><div class="bar"><input placeholder="ค้นหาชื่อ/อีเมล" value="${esc(S.q)}" oninput="S.q=this.value;keep(this)"><select onchange="S.f=this.value;draw()"><option value="">ทุก Role</option>${Object.keys(RL).map(k=>`<option value="${k}" ${S.f==k?'selected':''}>${k}</option>`).join('')}</select><button class="btn" style="flex:0;white-space:nowrap" onclick="userModal()">＋ เพิ่มผู้ใช้</button></div>
-<div class="tw"><table><tr><th>ชื่อ</th><th>อีเมล</th><th>โทร</th><th>Role</th><th>สถานะ</th><th></th></tr>${L.map(u=>`<tr><td><div class="user-name-cell">${avatarHTML(u,38)}<span>${esc(u.name)}</span></div></td><td>${esc(u.email)}</td><td>${esc(u.phone)}</td><td><span class="bd">${u.role}</span></td><td><span class="bd ${u.active?'ok':'x'}">${u.active?'ใช้งาน':'ปิด'}</span></td>
+<div class="tw"><table><tr><th>ชื่อ</th><th>อีเมล</th><th>โทร</th><th>Role</th><th>สถานะ</th><th></th></tr>${L.map(u=>`<tr><td><div class="user-name-cell">${avatarHTML(u,38)}<span>${esc(u.name)}</span></div></td><td>${esc(u.email)}</td><td>${esc(u.phone)}</td><td><span class="bd">${esc(u.role)}</span></td><td><span class="bd ${u.active?'ok':'x'}">${u.active?'ใช้งาน':'ปิด'}</span></td>
 <td><button class="btn g s" onclick="userModal(${u.id})">แก้ไข</button> <button class="btn g s" onclick="toggleU(${u.id})">เปิด/ปิด</button> <button class="btn r s" onclick="delU(${u.id})">ลบ</button></td></tr>`).join('')}</table></div></div>`}
 function userModal(id){
  if(!id){alert('รอบนี้ยังไม่สามารถสร้างบัญชี Auth ให้ผู้ใช้อื่นจากหน้าแอดมินได้ กรุณาให้ผู้ใช้สมัครสมาชิกเอง หรือสร้างบัญชีผ่าน Supabase Dashboard > Authentication > Users ก่อน');return;}
@@ -520,35 +569,54 @@ function randomLineState(){
  return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
 }
 async function connectLine(){
+ if(!S.user){alert('กรุณาเข้าสู่ระบบก่อนเชื่อมต่อ LINE');return;}
  try{
-  const cfgRes=await fetch('/api/line-config',{headers:{'Accept':'application/json'}});
-  if(!cfgRes.ok)throw new Error('โหลดการตั้งค่า LINE Login ไม่สำเร็จ');
-  const cfg=await cfgRes.json();if(!cfg.channelId)throw new Error('ยังไม่ได้ตั้งค่า LINE_LOGIN_CHANNEL_ID ใน Vercel');
+  const cfgRes=await fetch('/api/line-callback',{method:'GET',headers:{'Accept':'application/json'}});
+  const cfg=await cfgRes.json().catch(()=>({}));
+  if(!cfgRes.ok)throw new Error(cfg.error||'โหลดการตั้งค่า LINE Login ไม่สำเร็จ');
+  if(!cfg.channelId||!cfg.redirectUri)throw new Error('ยังไม่ได้ตั้งค่า LINE_LOGIN_CHANNEL_ID หรือ LINE_REDIRECT_URI ใน Vercel');
+  new URL(cfg.redirectUri);const redirectUri=cfg.redirectUri;
   const state=randomLineState();sessionStorage.setItem(LINE_STATE_KEY,state);
-  const redirectUri=window.location.origin+window.location.pathname;
+  sessionStorage.setItem(LINE_STATE_KEY+'_redirect',redirectUri);
   const params=new URLSearchParams({response_type:'code',client_id:cfg.channelId,redirect_uri:redirectUri,state,scope:'profile openid',bot_prompt:'aggressive'});
   window.location.href='https://access.line.me/oauth2/v2.1/authorize?'+params.toString();
  }catch(e){alert('ไม่สามารถเริ่มเชื่อมต่อ LINE ได้: '+(e.message||e))}
 }
 async function handleLineCallback(){
- const params=new URLSearchParams(window.location.search),code=params.get('code'),state=params.get('state'),error=params.get('error');
- if(!code&&!error)return;
- if(error){history.replaceState({},'',window.location.pathname);sessionStorage.removeItem(LINE_STATE_KEY);alert('ยกเลิก/เชื่อมต่อ LINE ไม่สำเร็จ: '+(params.get('error_description')||error));return;}
- const expected=sessionStorage.getItem(LINE_STATE_KEY);
- if(!state||!expected||state!==expected){history.replaceState({},'',window.location.pathname);sessionStorage.removeItem(LINE_STATE_KEY);throw new Error('ตรวจสอบ LINE OAuth state ไม่ผ่าน กรุณาลองเชื่อมต่อใหม่');}
- if(!S.user)throw new Error('กรุณาเข้าสู่ระบบก่อนเชื่อมต่อ LINE');
+ const params=new URLSearchParams(window.location.search),code=params.get('code'),state=params.get('state'),oauthError=params.get('error');
+ if(!code&&!oauthError)return;
+ const cleanUrl=()=>history.replaceState({},'',window.location.pathname+window.location.hash);
+ const expected=sessionStorage.getItem(LINE_STATE_KEY),redirectUri=sessionStorage.getItem(LINE_STATE_KEY+'_redirect');
+ if(oauthError){
+  const detail=params.get('error_description')||oauthError;
+  sessionStorage.removeItem(LINE_STATE_KEY);sessionStorage.removeItem(LINE_STATE_KEY+'_redirect');cleanUrl();
+  throw new Error('LINE ปฏิเสธหรือยกเลิกการเชื่อมต่อ: '+detail);
+ }
+ if(!state||!expected||state!==expected){
+  sessionStorage.removeItem(LINE_STATE_KEY);sessionStorage.removeItem(LINE_STATE_KEY+'_redirect');cleanUrl();
+  throw new Error('ตรวจสอบ LINE OAuth state ไม่ผ่าน กรุณาเริ่มเชื่อมต่อใหม่');
+ }
+ if(!S.user){
+  sessionStorage.removeItem(LINE_STATE_KEY);sessionStorage.removeItem(LINE_STATE_KEY+'_redirect');cleanUrl();
+  throw new Error('กรุณาเข้าสู่ระบบก่อนเชื่อมต่อ LINE');
+ }
  try{
-  const res=await fetch('/api/line-callback',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({code,state,redirectUri:window.location.origin+window.location.pathname})});
-  const result=await res.json();if(!res.ok)throw new Error(result.error||'LINE Login callback failed');
+  if(!redirectUri)throw new Error('ไม่พบ redirectUri ที่ใช้เริ่ม LINE Login กรุณาเริ่มเชื่อมต่อใหม่');
+  const res=await fetch('/api/line-callback',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({code,state,redirectUri})});
+  const result=await res.json().catch(()=>({}));
+  if(!res.ok)throw new Error(result.error||'LINE Login callback ไม่สำเร็จ (HTTP '+res.status+')');
   if(result.state!==expected||!result.userId)throw new Error('ข้อมูลยืนยันตัวตนจาก LINE ไม่ถูกต้อง');
   const u=D.users.find(x=>x.id===S.user.id);if(!u)throw new Error('ไม่พบข้อมูลบัญชีผู้ใช้');
   const {data:{user:authUser},error:authError}=await sb.auth.getUser();if(authError)throw authError;if(!authUser)throw new Error('เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่');
-  const {data:updated,error:updateError}=await sb.from('profiles').update({line_user_id:result.userId,line_display_name:result.displayName||null,line_picture_url:result.pictureUrl||null})
+  const safePicture=safeImageUrl(result.pictureUrl);
+  const {data:updated,error:updateError}=await sb.from('profiles').update({line_user_id:result.userId,line_display_name:String(result.displayName||'').slice(0,100)||null,line_picture_url:safePicture||null})
    .eq('id',Number(u.id)).eq('auth_user_id',authUser.id).eq('role',u.role).select('id').maybeSingle();
-  if(updateError)throw updateError;if(!updated)throw new Error('บันทึก LINE User ID ไม่สำเร็จ กรุณาตรวจสอบ RLS ของ profiles');
-  u.lineUserId=result.userId;u.lineDisplayName=result.displayName||'';u.linePictureUrl=result.pictureUrl||'';S.user=u;
-  DB.save();history.replaceState({},'',window.location.pathname);toast('✔ เชื่อมต่อ LINE สำเร็จ');draw();
- }finally{sessionStorage.removeItem(LINE_STATE_KEY);history.replaceState({},'',window.location.pathname);}
+  if(updateError)throw updateError;if(!updated)throw new Error('บันทึก LINE User ID ไม่สำเร็จ กรุณาตรวจสอบสิทธิ์ UPDATE (RLS) ของ profiles');
+  u.lineUserId=result.userId;u.lineDisplayName=String(result.displayName||'').slice(0,100);u.linePictureUrl=safePicture;S.user=u;
+  DB.ackUser(u.id);DB.save();toast('✔ เชื่อมต่อ LINE สำเร็จ');draw();
+ }finally{
+  sessionStorage.removeItem(LINE_STATE_KEY);sessionStorage.removeItem(LINE_STATE_KEY+'_redirect');cleanUrl();
+ }
 }
 async function disconnectLine(){
  if(!confirm('ยกเลิกการเชื่อมต่อ LINE และหยุดรับการแจ้งเตือนหรือไม่?'))return;
@@ -558,7 +626,7 @@ async function disconnectLine(){
   const {data:updated,error}=await sb.from('profiles').update({line_user_id:null,line_display_name:null,line_picture_url:null})
    .eq('id',Number(u.id)).eq('auth_user_id',authUser.id).eq('role',u.role).select('id').maybeSingle();
   if(error)throw error;if(!updated)throw new Error('ไม่มีสิทธิ์แก้ไขโปรไฟล์');
-  u.lineUserId='';u.lineDisplayName='';u.linePictureUrl='';S.user=u;DB.save();draw();toast('ยกเลิกการเชื่อมต่อ LINE แล้ว');
+  u.lineUserId='';u.lineDisplayName='';u.linePictureUrl='';S.user=u;DB.ackUser(u.id);DB.save();draw();toast('ยกเลิกการเชื่อมต่อ LINE แล้ว');
  }catch(e){alert('ยกเลิกการเชื่อมต่อไม่สำเร็จ: '+(e.message||e))}
 }
 async function notifyLineStatus(repairId,status){
@@ -577,10 +645,10 @@ function profile(){
  const u=S.user;
  const initials=String(u.name||'?').trim().split(/\s+/).slice(0,2).map(x=>x[0]||'').join('').toUpperCase()||'?';
  const preview=u.avatar
-  ? `<img class="profile-photo" id="avatarPreview" src="${esc(u.avatar)}" alt="รูปประจำตัว">`
+  ? `<img class="profile-photo" id="avatarPreview" src="${imgSrc(u.avatar)}" alt="รูปประจำตัว">`
   : `<div class="profile-photo" id="avatarPreview">${esc(initials)}</div>`;
  const lineBox=u.lineUserId
-  ? `<div class="line-connected"><div class="line-profile">${u.linePictureUrl?`<img src="${esc(u.linePictureUrl)}" alt="LINE profile">`:''}<div><b>เชื่อมต่อ LINE แล้ว</b><div>${esc(u.lineDisplayName||'บัญชี LINE')}</div><small>รับการแจ้งเตือนสถานะงานซ่อมผ่าน LINE</small></div></div><button class="btn r s" type="button" onclick="disconnectLine()">ยกเลิกการเชื่อมต่อ</button></div>`
+  ? `<div class="line-connected"><div class="line-profile">${u.linePictureUrl?`<img src="${imgSrc(u.linePictureUrl)}" alt="LINE profile">`:''}<div><b>เชื่อมต่อ LINE แล้ว</b><div>${esc(u.lineDisplayName||'บัญชี LINE')}</div><small>รับการแจ้งเตือนสถานะงานซ่อมผ่าน LINE</small></div></div><button class="btn r s" type="button" onclick="disconnectLine()">ยกเลิกการเชื่อมต่อ</button></div>`
   : `<button class="btn line-btn" type="button" onclick="connectLine()">เชื่อมต่อ LINE เพื่อรับแจ้งเตือน</button><div class="hint">ระบบจะส่งข้อความเมื่อสถานะใบแจ้งซ่อมของคุณมีการเปลี่ยนแปลง</div>`;
  return `<h1>ข้อมูลส่วนตัว</h1><div class="card"><div class="profile-layout">
  <div class="profile-photo-wrap"><div class="profile-avatar-preview">${preview}</div><div class="profile-avatar-controls"><label for="avatarFile">รูปประจำตัว</label><input id="avatarFile" type="file" accept="image/jpeg,image/png,image/webp,image/gif" onchange="previewAvatar(this)"><div class="hint"></div><div class="hint" id="avatarStatus" aria-live="polite"></div></div></div>
@@ -655,7 +723,7 @@ async function saveProfile(){
   const newName=v('f1'),newPhone=v('f2'),newPassword=v('f3');
   if(pendingAvatarFile){
    const avatarUrl=await uploadAvatarForCurrentUser(pendingAvatarFile,u);
-   u.avatar=avatarUrl;S.user.avatar=avatarUrl;pendingAvatarFile=null;
+   u.avatar=avatarUrl;S.user.avatar=avatarUrl;DB.ackUser(u.id);pendingAvatarFile=null;
   }
   u.name=newName;u.phone=newPhone;S.user=u;
   if(newPassword){const {error}=await sb.auth.updateUser({password:newPassword});if(error)throw error;}
