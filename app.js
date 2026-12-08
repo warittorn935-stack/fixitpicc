@@ -11,7 +11,7 @@ const repairDepartment=r=>(r&&typeof r.department==='string'&&r.department.trim(
 */
 const SUPABASE_URL='https://bcbcwsvbpppaxlzunitm.supabase.co';
 const SUPABASE_ANON_KEY='sb_publishable_UN3S9sWBxNCH8rdYUjQ-XA_SJJD9FJC';
-const DISCORD_WEBHOOK_URL='https://discord.com/api/webhooks/1579892417082040582/gYf-J6LmrM6IQNa0AhMgIkp-4Pp8NsVYGsseoghYkUM6X_-rseEuZV7rZvDizH1UUS7g'; 
+const DISCORD_WEBHOOK_URL='https://discord.com/api/webhooks/1579900701058924736/W_WXnglaenzPvyaFXrYBc3Mjg70pzypDilbZa1Fe0KLA2sCX1B4Kca2vpcq5A-u2yPHc'; 
 const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
 const DB={
  t:null,poll:null,dirty:false,syncing:false,pendingRender:false,version:0,lastData:null,
@@ -26,13 +26,13 @@ const DB={
   const {data:{user},error:ue}=await sb.auth.getUser();if(ue)throw ue;
   if(!user){D=seed();return}
   const [pr,rr,nn]=await Promise.all([
-   sb.from('profiles').select('id,auth_user_id,name,email,role,phone,active,avatar,line_user_id,line_display_name,line_picture_url'),
+   sb.from('profiles').select('id,auth_user_id,name,email,role,phone,active,avatar,line_user_id,line_display_name,line_picture_url,discord_user_id,discord_username'),
    sb.from('repairs').select('id,customer_id,tech_id,payload'),
    sb.from('notifications').select('id,user_id,payload')
   ]);
   if(pr.error)throw pr.error;if(rr.error)throw rr.error;if(nn.error)throw nn.error;
   const profiles=pr.data||[];
-  D.users=profiles.map(x=>({id:Number(x.id),name:x.name,email:x.email,role:x.role,phone:x.phone||'',active:x.active!==false,avatar:x.avatar||'',lineUserId:x.line_user_id||'',lineDisplayName:x.line_display_name||'',linePictureUrl:x.line_picture_url||''}));
+  D.users=profiles.map(x=>({id:Number(x.id),name:x.name,email:x.email,role:x.role,phone:x.phone||'',active:x.active!==false,avatar:x.avatar||'',lineUserId:x.line_user_id||'',lineDisplayName:x.line_display_name||'',linePictureUrl:x.line_picture_url||'',discordUserId:x.discord_user_id||'',discordUsername:x.discord_username||''}));
   D.repairs=(rr.data||[]).map(x=>x.payload);
   D.notifs=(nn.data||[]).map(x=>x.payload);
   D.seq={u:Math.max(1,...D.users.map(x=>x.id+1)),r:Math.max(1,...D.repairs.map(x=>Number(x.id)+1)),n:Math.max(1,...D.notifs.map(x=>Number(x.id)+1))};
@@ -65,7 +65,7 @@ const DB={
    // Profiles: only update records that differ from the last synchronized snapshot.
    const profileChanges=changed(isAdmin?D.users:D.users.filter(x=>x.id===S.user.id),old.users);
    for(const x of profileChanges){
-    const row={id:x.id,name:x.name,email:x.email,role:x.role,phone:x.phone||'',active:x.active!==false,avatar:x.avatar||null,line_user_id:x.lineUserId||null,line_display_name:x.lineDisplayName||null,line_picture_url:x.linePictureUrl||null};
+    const row={id:x.id,name:x.name,email:x.email,role:x.role,phone:x.phone||'',active:x.active!==false,avatar:x.avatar||null,line_user_id:x.lineUserId||null,line_display_name:x.lineDisplayName||null,line_picture_url:x.linePictureUrl||null,discord_user_id:x.discordUserId||null,discord_username:x.discordUsername||null};
     try{
      const q=await sb.from('profiles').update(row).eq('id',row.id).select('id').maybeSingle();
      if(q.error)throw q.error;
@@ -541,7 +541,7 @@ function addImg(id,k,d){D.repairs.find(x=>x.id==id)[k].push(d);DB.save();draw()}
 function saveJob(id,force){const r=D.repairs.find(x=>x.id==id),s=force||v('e1');r.diagnosis=v('e3');r.cause=v('e4');r.fix=v('e5');r.labor=+v('e6')||0;r.note=v('e7');
  const statusChanged=s!==r.status;
  if(statusChanged){setStatus(r,s,v('e2'));if(s=='done')setTimeout(confetti,300);notify(r.customerId,`งาน ${r.no} เปลี่ยนสถานะเป็น "${ST[s][0]}"`)}
- DB.save();if(statusChanged){notifyDiscordRepair(r,s,v('e2')).catch(e=>console.warn('Discord notification skipped:',e));DB.push().then(()=>notifyLineStatus(r.id,s)).catch(e=>console.warn('LINE notification skipped:',e));}draw();toast('✔ บันทึกงานแล้ว')}
+ DB.save();if(statusChanged){notifyDiscordRepair(r,s,v('e2')).catch(e=>console.warn('Discord notification skipped:',e));notifyDiscordDM(r.id,s);DB.push().then(()=>notifyLineStatus(r.id,s)).catch(e=>console.warn('LINE notification skipped:',e));}draw();toast('✔ บันทึกงานแล้ว')}
 function delJob(id){if(confirm('ลบงานนี้?')){D.repairs=D.repairs.filter(r=>r.id!=id);DB.save();go('list');toast('ลบงานแล้ว')}}
 /* ===== Users / profile ===== */
 function avatarHTML(u,size=38){
@@ -622,6 +622,7 @@ async function connectLine(){
 }
 async function handleLineCallback(){
  const params=new URLSearchParams(window.location.search);
+ if(params.get('discord')==='1')return;
  const code=params.get('code'),state=params.get('state'),oauthError=params.get('error');
  if(!code&&!oauthError)return;
 
@@ -695,6 +696,75 @@ async function disconnectLine(){
   u.lineUserId='';u.lineDisplayName='';u.linePictureUrl='';S.user=u;DB.ackUser(u.id);DB.save();draw();toast('ยกเลิกการเชื่อมต่อ LINE แล้ว');
  }catch(e){alert('ยกเลิกการเชื่อมต่อไม่สำเร็จ: '+(e.message||e))}
 }
+
+/* ===== Discord OAuth2 account linking + DM notifications ===== */
+const DISCORD_STATE_KEY='fixit_discord_oauth_state';
+const DISCORD_STATE_TTL=5*60*1000;
+function clearDiscordOAuthState(){try{localStorage.removeItem(DISCORD_STATE_KEY)}catch(_){}}
+function saveDiscordOAuthState(state,redirectUri){
+ try{localStorage.setItem(DISCORD_STATE_KEY,JSON.stringify({state,redirectUri,expiresAt:Date.now()+DISCORD_STATE_TTL}))}
+ catch(_){throw new Error('เบราว์เซอร์ไม่อนุญาตให้เก็บข้อมูล Discord Login')}
+}
+function readDiscordOAuthState(){
+ try{const x=JSON.parse(localStorage.getItem(DISCORD_STATE_KEY)||'null');if(!x||typeof x.state!=='string'||!Number.isFinite(x.expiresAt)||x.expiresAt<Date.now())return null;return x}catch(_){return null}
+}
+function cleanDiscordCallbackUrl(){try{history.replaceState({},'',window.location.pathname+window.location.hash)}catch(_){}}
+async function connectDiscord(){
+ if(!S.user){alert('กรุณาเข้าสู่ระบบก่อนเชื่อมต่อ Discord');return;}
+ clearDiscordOAuthState();
+ try{
+  const response=await fetch('/api/discord-oauth?new=1',{headers:{Accept:'application/json'},credentials:'same-origin',cache:'no-store'});
+  const cfg=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(cfg.error||'โหลดการตั้งค่า Discord ไม่สำเร็จ');
+  if(!cfg.clientId||!cfg.redirectUri||!cfg.state)throw new Error('การตั้งค่า Discord OAuth2 ไม่ครบ');
+  const redirect=new URL(cfg.redirectUri);if(redirect.protocol!=='https:'&&redirect.hostname!=='localhost')throw new Error('Discord Redirect URI ต้องใช้ HTTPS');
+  saveDiscordOAuthState(cfg.state,cfg.redirectUri);
+  const params=new URLSearchParams({client_id:cfg.clientId,response_type:'code',redirect_uri:cfg.redirectUri,scope:'identify',state:cfg.state,prompt:'consent'});
+  window.location.assign('https://discord.com/oauth2/authorize?'+params.toString());
+ }catch(e){clearDiscordOAuthState();alert('ไม่สามารถเริ่มเชื่อมต่อ Discord ได้: '+(e.message||e))}
+}
+async function handleDiscordCallback(){
+ const params=new URLSearchParams(window.location.search);if(params.get('discord')!=='1')return;
+ const code=params.get('code'),state=params.get('state'),oauthError=params.get('error');
+ try{
+  if(oauthError)throw new Error(params.get('error_description')||oauthError);
+  if(!S.user)throw new Error('กรุณาเข้าสู่ระบบเว็บไซต์ก่อนเชื่อมต่อ Discord');
+  if(!code||!state)throw new Error('Discord ไม่ส่ง authorization code/state กลับมา');
+  const cfgResponse=await fetch('/api/discord-oauth',{headers:{'Accept':'application/json'},credentials:'same-origin',cache:'no-store'});
+  const cfg=await cfgResponse.json().catch(()=>({}));
+  if(!cfgResponse.ok||cfg.state!==state||!cfg.redirectUri)throw new Error('Discord OAuth state ไม่ถูกต้องหรือหมดอายุ กรุณาเริ่มเชื่อมต่อใหม่');
+  const response=await fetch('/api/discord-oauth',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},credentials:'same-origin',body:JSON.stringify({code,state,redirectUri:cfg.redirectUri})});
+  const result=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.error||'Discord OAuth callback ไม่สำเร็จ');
+  if(result.state!==state||!result.userId)throw new Error('ข้อมูลบัญชี Discord ไม่ถูกต้อง');
+  const {data:{user:authUser},error:authError}=await sb.auth.getUser();if(authError)throw authError;if(!authUser)throw new Error('เซสชันเว็บไซต์หมดอายุ กรุณาเข้าสู่ระบบใหม่');
+  const u=D.users.find(x=>Number(x.id)===Number(S.user.id));if(!u)throw new Error('ไม่พบโปรไฟล์ผู้ใช้');
+  const {data:updated,error}=await sb.from('profiles').update({discord_user_id:result.userId,discord_username:String(result.username||'').slice(0,100)||null}).eq('id',Number(u.id)).eq('auth_user_id',authUser.id).eq('role',u.role).select('id').maybeSingle();
+  if(error)throw error;if(!updated)throw new Error('บันทึก Discord User ID ไม่สำเร็จ กรุณาตรวจสอบสิทธิ์ UPDATE (RLS) ของ profiles');
+  u.discordUserId=result.userId;u.discordUsername=String(result.username||'').slice(0,100);S.user=u;DB.ackUser(u.id);DB.save();toast('✔ เชื่อมต่อ Discord สำเร็จ');draw();
+ }finally{clearDiscordOAuthState();cleanDiscordCallbackUrl()}
+}
+async function disconnectDiscord(){
+ if(!confirm('ยกเลิกการเชื่อมต่อ Discord และหยุดรับข้อความส่วนตัวหรือไม่?'))return;
+ const u=D.users.find(x=>Number(x.id)===Number(S.user.id));if(!u)return;
+ try{
+  const {data:{user:authUser},error:authError}=await sb.auth.getUser();if(authError)throw authError;if(!authUser)throw new Error('เซสชันหมดอายุ');
+  const {data:updated,error}=await sb.from('profiles').update({discord_user_id:null,discord_username:null}).eq('id',Number(u.id)).eq('auth_user_id',authUser.id).eq('role',u.role).select('id').maybeSingle();
+  if(error)throw error;if(!updated)throw new Error('ไม่มีสิทธิ์แก้ไขโปรไฟล์');
+  u.discordUserId='';u.discordUsername='';S.user=u;DB.ackUser(u.id);DB.save();draw();toast('ยกเลิกการเชื่อมต่อ Discord แล้ว');
+ }catch(e){alert('ยกเลิกการเชื่อมต่อไม่สำเร็จ: '+(e.message||e))}
+}
+async function notifyDiscordDM(repairId,status){
+ try{
+  const {data:{session},error}=await sb.auth.getSession();if(error||!session?.access_token)return;
+  for(let attempt=0;attempt<4;attempt++){
+   const response=await fetch('/api/notify-discord-user',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.access_token},body:JSON.stringify({repairId,status})});
+   if(response.ok)return;const result=await response.json().catch(()=>({}));
+   if(response.status!==409||attempt===3){console.warn('Discord DM notification skipped:',result.error||response.status);return;}
+   await new Promise(resolve=>setTimeout(resolve,700*(attempt+1)));
+  }
+ }catch(e){console.warn('Discord DM notification skipped:',e)}
+}
+
 // ส่ง Embed ไปยัง Discord; ถ้าไม่ได้ตั้ง URL จะข้ามการทำงานโดยไม่แจ้ง error
 async function notifyDiscordRepair(r,status,note=''){
  if(!DISCORD_WEBHOOK_URL||!DISCORD_WEBHOOK_URL.trim())return;
@@ -737,10 +807,14 @@ function profile(){
  const lineBox=u.lineUserId
   ? `<div class="line-connected"><div class="line-profile">${u.linePictureUrl?`<img src="${imgSrc(u.linePictureUrl)}" alt="LINE profile">`:''}<div><b>เชื่อมต่อ LINE แล้ว</b><div>${esc(u.lineDisplayName||'บัญชี LINE')}</div><small>รับการแจ้งเตือนสถานะงานซ่อมผ่าน LINE</small></div></div><button class="btn r s" type="button" onclick="disconnectLine()">ยกเลิกการเชื่อมต่อ</button></div>`
   : `<button class="btn line-btn" type="button" onclick="connectLine()">เชื่อมต่อ LINE เพื่อรับแจ้งเตือน</button><div class="hint">ระบบจะส่งข้อความเมื่อสถานะใบแจ้งซ่อมของคุณมีการเปลี่ยนแปลง</div>`;
+  const discordBox=u.discordUserId
+   ? `<div class="line-connected"><div><b>เชื่อมต่อ Discord แล้ว</b><div>${esc(u.discordUsername||'บัญชี Discord')}</div><small>รับข้อความส่วนตัวเมื่อสถานะงานซ่อมเปลี่ยนแปลง</small></div><button class="btn r s" type="button" onclick="disconnectDiscord()">ยกเลิกการเชื่อมต่อ</button></div>`
+   : `<button class="btn" type="button" style="background:#5865F2" onclick="connectDiscord()">เชื่อมต่อ Discord เพื่อรับ DM</button><div class="hint">รับข้อความส่วนตัวเมื่อสถานะงานซ่อมเปลี่ยนแปลง โปรดเปิดรับ DM จากบอทใน Discord Server</div>`;
+
  return `<h1>ข้อมูลส่วนตัว</h1><div class="card"><div class="profile-layout">
  <div class="profile-photo-wrap"><div class="profile-avatar-preview">${preview}</div><div class="profile-avatar-controls"><label for="avatarFile">รูปประจำตัว</label><input id="avatarFile" type="file" accept="image/jpeg,image/png,image/webp,image/gif" onchange="previewAvatar(this)"><div class="hint"></div><div class="hint" id="avatarStatus" aria-live="polite"></div></div></div>
  <div><label>ชื่อ</label><input id="f1" value="${esc(u.name)}"><label>เบอร์โทร</label><input id="f2" value="${esc(u.phone)}"><label>อีเมล</label><input value="${esc(u.email)}" disabled><label>รหัสผ่านใหม่ (เว้นว่างถ้าไม่เปลี่ยน)</label><input id="f3" type="password" autocomplete="new-password"><br><button class="btn" id="saveProfileBtn" onclick="saveProfile()">บันทึก</button>
- <div class="line-card"><h3>การแจ้งเตือนผ่าน LINE</h3>${lineBox}</div></div>
+ <div class="line-card"><h3>การแจ้งเตือนผ่าน LINE</h3>${lineBox}</div><div class="line-card"><h3>การแจ้งเตือนผ่าน Discord</h3>${discordBox}</div></div>
  </div></div>`
 }
 function previewAvatar(inp){
@@ -828,4 +902,4 @@ function report(){const R=D.repairs.filter(r=>payInfo(r).status==='paid');const 
 function csv(){const t='เลขที่งาน,ลูกค้า,ประเภทอุปกรณ์,ยี่ห้อ/รุ่น,สถานะ,ค่าใช้จ่าย\n'+D.repairs.map(r=>[r.no,r.name,r.type||'-',(r.brand||'')+' '+(r.model||''),ST[r.status][0],cost(r)].join(',')).join('\n');
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+t],{type:'text/csv'}));a.download='fixit-report.csv';a.click()}
 $('root').innerHTML='<div class="auth"><div class="card" style="text-align:center"><div class="spin"></div>โปรดรอสักครู่... </div></div>';
-DB.init().then(async()=>{try{await handleLineCallback()}catch(e){alert('เชื่อมต่อ LINE ไม่สำเร็จ: '+(e.message||e))}restore();draw();DB.startLive()}).catch(e=>{alert('ตั้งค่าหรือเชื่อมต่อ Supabase ไม่สำเร็จ: '+e.message);D=seed();draw()});
+DB.init().then(async()=>{try{await handleLineCallback();await handleDiscordCallback()}catch(e){alert('เชื่อมต่อบัญชีไม่สำเร็จ: '+(e.message||e))}restore();draw();DB.startLive()}).catch(e=>{alert('ตั้งค่าหรือเชื่อมต่อ Supabase ไม่สำเร็จ: '+e.message);D=seed();draw()});
