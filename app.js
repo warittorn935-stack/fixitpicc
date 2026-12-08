@@ -25,13 +25,13 @@ const DB={
   const {data:{user},error:ue}=await sb.auth.getUser();if(ue)throw ue;
   if(!user){D=seed();return}
   const [pr,rr,nn]=await Promise.all([
-   sb.from('profiles').select('id,auth_user_id,name,email,role,phone,active,avatar'),
+   sb.from('profiles').select('id,auth_user_id,name,email,role,phone,active,avatar,line_user_id,line_display_name,line_picture_url'),
    sb.from('repairs').select('id,customer_id,tech_id,payload'),
    sb.from('notifications').select('id,user_id,payload')
   ]);
   if(pr.error)throw pr.error;if(rr.error)throw rr.error;if(nn.error)throw nn.error;
   const profiles=pr.data||[];
-  D.users=profiles.map(x=>({id:Number(x.id),name:x.name,email:x.email,role:x.role,phone:x.phone||'',active:x.active!==false,avatar:x.avatar||''}));
+  D.users=profiles.map(x=>({id:Number(x.id),name:x.name,email:x.email,role:x.role,phone:x.phone||'',active:x.active!==false,avatar:x.avatar||'',lineUserId:x.line_user_id||'',lineDisplayName:x.line_display_name||'',linePictureUrl:x.line_picture_url||''}));
   D.repairs=(rr.data||[]).map(x=>x.payload);
   D.notifs=(nn.data||[]).map(x=>x.payload);
   D.seq={u:Math.max(1,...D.users.map(x=>x.id+1)),r:Math.max(1,...D.repairs.map(x=>Number(x.id)+1)),n:Math.max(1,...D.notifs.map(x=>Number(x.id)+1))};
@@ -49,7 +49,7 @@ const DB={
    const oldMap=(a)=>new Map((a||[]).map(x=>[String(x.id),JSON.stringify(x)]));
    const changed=(now,before)=>now.filter(x=>oldMap(before).get(String(x.id))!==JSON.stringify(x));
    const isAdmin=S.user.role==='admin';
-   const profileRows=(isAdmin?D.users:D.users.filter(x=>x.id===S.user.id)).map(x=>({id:x.id,name:x.name,email:x.email,role:x.role,phone:x.phone||'',active:x.active!==false,avatar:x.avatar||null}));
+   const profileRows=(isAdmin?D.users:D.users.filter(x=>x.id===S.user.id)).map(x=>({id:x.id,name:x.name,email:x.email,role:x.role,phone:x.phone||'',active:x.active!==false,avatar:x.avatar||null,line_user_id:x.lineUserId||null,line_display_name:x.lineDisplayName||null,line_picture_url:x.linePictureUrl||null}));
    for(const row of profileRows){const q=await sb.from('profiles').update(row).eq('id',row.id);if(q.error)throw q.error;}
    const oldRepairMap=oldMap(old.repairs);const repairChanges=changed(D.repairs,old.repairs);
    const repairInserts=repairChanges.filter(x=>!oldRepairMap.has(String(x.id))).map(x=>({id:x.id,customer_id:x.customerId,tech_id:x.techId,payload:x}));
@@ -467,7 +467,7 @@ function newForm(){const u=S.user;return `<h1>แจ้งซ่อมใหม�
 <label>วันที่ต้องการนำเครื่องเข้าซ่อม</label><input id="n9" type="date"><br><button class="btn" onclick="submitNew()">ส่งใบแจ้งซ่อม</button></div>`}
 function setStatus(r,s,note){r.status=s;r.history.push({status:s,at:new Date().toISOString(),note:note||''})}
 function submitNew(){const department=v('n10').trim();if(!department||!DEPARTMENTS.includes(department))return alert('กรุณาเลือกแผนกวิชาก่อนส่งใบแจ้งซ่อม');if(!v('n3').trim())return alert('กรุณาระบุประเภทอุปกรณ์');if(!v('n7').trim()||!v('n4').trim())return alert('กรอกยี่ห้อและอาการเสีย');const id=Date.now(),no='JOB-2026-'+String(id).slice(-8);D.seq.r=Math.max(D.seq.r,id+1);
-const r={id,no,customerId:S.user.id,techId:null,name:v('n1'),phone:v('n2'),department,type:v('n3'),brand:v('n4'),model:v('n5'),serial:v('n6'),symptom:v('n7'),detail:v('n8'),images:TMP,before:[],after:[],date:v('n9'),createdAt:new Date().toISOString(),status:'new',diagnosis:'',cause:'',fix:'',parts:[],labor:0,note:'',history:[]};
+const r={id,no,customerId:S.user.id,customerLineUserId:S.user.lineUserId||'',techId:null,name:v('n1'),phone:v('n2'),department,type:v('n3'),brand:v('n4'),model:v('n5'),serial:v('n6'),symptom:v('n7'),detail:v('n8'),images:TMP,before:[],after:[],date:v('n9'),createdAt:new Date().toISOString(),status:'new',diagnosis:'',cause:'',fix:'',parts:[],labor:0,note:'',history:[]};
  setStatus(r,'new','ลูกค้าส่งใบแจ้งซ่อม');D.repairs.push(r);D.users.filter(x=>x.role=='admin').forEach(a=>notify(a.id,'มีงานใหม่ '+no+' รอมอบหมายช่าง'));TMP=[];DB.save();go('detail',id);toast('✔ สร้างใบแจ้งซ่อมแล้ว: '+no);confetti()}
 /* ===== Detail ===== */
 function imgs(a){return a.length?`<div class="imgs">${a.map(s=>`<img src="${s}">`).join('')}</div>`:'<span class="hint">ไม่มีรูป</span>'}
@@ -489,7 +489,9 @@ function editPanel(r,role){const ok=role=='admin'||r.techId==S.user.id;if(!ok)re
 function addPart(id){const r=D.repairs.find(x=>x.id==id);if(!v('p1'))return;r.parts.push({name:v('p1'),price:+v('p2')||0});DB.save();draw();toast('✔ เพิ่มอะไหล่แล้ว')}
 function addImg(id,k,d){D.repairs.find(x=>x.id==id)[k].push(d);DB.save();draw()}
 function saveJob(id,force){const r=D.repairs.find(x=>x.id==id),s=force||v('e1');r.diagnosis=v('e3');r.cause=v('e4');r.fix=v('e5');r.labor=+v('e6')||0;r.note=v('e7');
- if(s!=r.status){setStatus(r,s,v('e2'));if(s=='done')setTimeout(confetti,300);notify(r.customerId,`งาน ${r.no} เปลี่ยนสถานะเป็น "${ST[s][0]}"`)}DB.save();draw();toast('✔ บันทึกงานแล้ว')}
+ const statusChanged=s!==r.status;
+ if(statusChanged){setStatus(r,s,v('e2'));if(s=='done')setTimeout(confetti,300);notify(r.customerId,`งาน ${r.no} เปลี่ยนสถานะเป็น "${ST[s][0]}"`)}
+ DB.save();if(statusChanged)DB.push().then(()=>notifyLineStatus(r.id,s)).catch(e=>console.warn('LINE notification skipped:',e));draw();toast('✔ บันทึกงานแล้ว')}
 function delJob(id){if(confirm('ลบงานนี้?')){D.repairs=D.repairs.filter(r=>r.id!=id);DB.save();go('list');toast('ลบงานแล้ว')}}
 /* ===== Users / profile ===== */
 function avatarHTML(u,size=38){
@@ -511,15 +513,79 @@ function saveU(id){const u=D.users.find(x=>x.id==id);if(!u)return;u.name=v('m1')
 function toggleU(id){const u=D.users.find(x=>x.id==id);if(u.id==S.user.id)return alert('ปิดบัญชีตัวเองไม่ได้');u.active=!u.active;DB.save();draw();toast(u.active?'✔ เปิดบัญชีแล้ว':'ปิดบัญชีแล้ว')}
 function delU(id){const u=D.users.find(x=>x.id==id);if(!u)return;if(id==S.user.id)return alert('ปิดบัญชีตัวเองไม่ได้');if(confirm('ปิดใช้งานบัญชีนี้หรือไม่? งานซ่อมเดิมจะยังคงอยู่')){u.active=false;DB.save();draw();toast('ปิดบัญชีแล้ว')}}
 let pendingAvatarFile=null;
+/* ===== LINE Login + personal repair notifications ===== */
+const LINE_STATE_KEY='fixit_line_oauth_state';
+function randomLineState(){
+ const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);
+ return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+}
+async function connectLine(){
+ try{
+  const cfgRes=await fetch('/api/line-config',{headers:{'Accept':'application/json'}});
+  if(!cfgRes.ok)throw new Error('โหลดการตั้งค่า LINE Login ไม่สำเร็จ');
+  const cfg=await cfgRes.json();if(!cfg.channelId)throw new Error('ยังไม่ได้ตั้งค่า LINE_LOGIN_CHANNEL_ID ใน Vercel');
+  const state=randomLineState();sessionStorage.setItem(LINE_STATE_KEY,state);
+  const redirectUri=window.location.origin+window.location.pathname;
+  const params=new URLSearchParams({response_type:'code',client_id:cfg.channelId,redirect_uri:redirectUri,state,scope:'profile openid',bot_prompt:'aggressive'});
+  window.location.href='https://access.line.me/oauth2/v2.1/authorize?'+params.toString();
+ }catch(e){alert('ไม่สามารถเริ่มเชื่อมต่อ LINE ได้: '+(e.message||e))}
+}
+async function handleLineCallback(){
+ const params=new URLSearchParams(window.location.search),code=params.get('code'),state=params.get('state'),error=params.get('error');
+ if(!code&&!error)return;
+ if(error){history.replaceState({},'',window.location.pathname);sessionStorage.removeItem(LINE_STATE_KEY);alert('ยกเลิก/เชื่อมต่อ LINE ไม่สำเร็จ: '+(params.get('error_description')||error));return;}
+ const expected=sessionStorage.getItem(LINE_STATE_KEY);
+ if(!state||!expected||state!==expected){history.replaceState({},'',window.location.pathname);sessionStorage.removeItem(LINE_STATE_KEY);throw new Error('ตรวจสอบ LINE OAuth state ไม่ผ่าน กรุณาลองเชื่อมต่อใหม่');}
+ if(!S.user)throw new Error('กรุณาเข้าสู่ระบบก่อนเชื่อมต่อ LINE');
+ try{
+  const res=await fetch('/api/line-callback',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({code,state,redirectUri:window.location.origin+window.location.pathname})});
+  const result=await res.json();if(!res.ok)throw new Error(result.error||'LINE Login callback failed');
+  if(result.state!==expected||!result.userId)throw new Error('ข้อมูลยืนยันตัวตนจาก LINE ไม่ถูกต้อง');
+  const u=D.users.find(x=>x.id===S.user.id);if(!u)throw new Error('ไม่พบข้อมูลบัญชีผู้ใช้');
+  const {data:{user:authUser},error:authError}=await sb.auth.getUser();if(authError)throw authError;if(!authUser)throw new Error('เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่');
+  const {data:updated,error:updateError}=await sb.from('profiles').update({line_user_id:result.userId,line_display_name:result.displayName||null,line_picture_url:result.pictureUrl||null})
+   .eq('id',Number(u.id)).eq('auth_user_id',authUser.id).eq('role',u.role).select('id').maybeSingle();
+  if(updateError)throw updateError;if(!updated)throw new Error('บันทึก LINE User ID ไม่สำเร็จ กรุณาตรวจสอบ RLS ของ profiles');
+  u.lineUserId=result.userId;u.lineDisplayName=result.displayName||'';u.linePictureUrl=result.pictureUrl||'';S.user=u;
+  DB.save();history.replaceState({},'',window.location.pathname);toast('✔ เชื่อมต่อ LINE สำเร็จ');draw();
+ }finally{sessionStorage.removeItem(LINE_STATE_KEY);history.replaceState({},'',window.location.pathname);}
+}
+async function disconnectLine(){
+ if(!confirm('ยกเลิกการเชื่อมต่อ LINE และหยุดรับการแจ้งเตือนหรือไม่?'))return;
+ const u=D.users.find(x=>x.id===S.user.id);if(!u)return;
+ try{
+  const {data:{user:authUser},error:authError}=await sb.auth.getUser();if(authError)throw authError;if(!authUser)throw new Error('เซสชันหมดอายุ');
+  const {data:updated,error}=await sb.from('profiles').update({line_user_id:null,line_display_name:null,line_picture_url:null})
+   .eq('id',Number(u.id)).eq('auth_user_id',authUser.id).eq('role',u.role).select('id').maybeSingle();
+  if(error)throw error;if(!updated)throw new Error('ไม่มีสิทธิ์แก้ไขโปรไฟล์');
+  u.lineUserId='';u.lineDisplayName='';u.linePictureUrl='';S.user=u;DB.save();draw();toast('ยกเลิกการเชื่อมต่อ LINE แล้ว');
+ }catch(e){alert('ยกเลิกการเชื่อมต่อไม่สำเร็จ: '+(e.message||e))}
+}
+async function notifyLineStatus(repairId,status){
+ try{
+  const {data:{session},error}=await sb.auth.getSession();if(error||!session?.access_token)return;
+  for(let attempt=0;attempt<4;attempt++){
+   const response=await fetch('/api/notify-line-user',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.access_token},body:JSON.stringify({repairId,status})});
+   if(response.ok)return;
+   const result=await response.json().catch(()=>({}));
+   if(response.status!==409||attempt===3){console.warn('LINE notification skipped:',result.error||response.status);return;}
+   await new Promise(resolve=>setTimeout(resolve,700*(attempt+1)));
+  }
+ }catch(e){console.warn('LINE notification skipped:',e);}
+}
 function profile(){
  const u=S.user;
  const initials=String(u.name||'?').trim().split(/\s+/).slice(0,2).map(x=>x[0]||'').join('').toUpperCase()||'?';
  const preview=u.avatar
   ? `<img class="profile-photo" id="avatarPreview" src="${esc(u.avatar)}" alt="รูปประจำตัว">`
   : `<div class="profile-photo" id="avatarPreview">${esc(initials)}</div>`;
+ const lineBox=u.lineUserId
+  ? `<div class="line-connected"><div class="line-profile">${u.linePictureUrl?`<img src="${esc(u.linePictureUrl)}" alt="LINE profile">`:''}<div><b>เชื่อมต่อ LINE แล้ว</b><div>${esc(u.lineDisplayName||'บัญชี LINE')}</div><small>รับการแจ้งเตือนสถานะงานซ่อมผ่าน LINE</small></div></div><button class="btn r s" type="button" onclick="disconnectLine()">ยกเลิกการเชื่อมต่อ</button></div>`
+  : `<button class="btn line-btn" type="button" onclick="connectLine()">เชื่อมต่อ LINE เพื่อรับแจ้งเตือน</button><div class="hint">ระบบจะส่งข้อความเมื่อสถานะใบแจ้งซ่อมของคุณมีการเปลี่ยนแปลง</div>`;
  return `<h1>ข้อมูลส่วนตัว</h1><div class="card"><div class="profile-layout">
  <div class="profile-photo-wrap"><div class="profile-avatar-preview">${preview}</div><div class="profile-avatar-controls"><label for="avatarFile">รูปประจำตัว</label><input id="avatarFile" type="file" accept="image/jpeg,image/png,image/webp,image/gif" onchange="previewAvatar(this)"><div class="hint"></div><div class="hint" id="avatarStatus" aria-live="polite"></div></div></div>
- <div><label>ชื่อ</label><input id="f1" value="${esc(u.name)}"><label>เบอร์โทร</label><input id="f2" value="${esc(u.phone)}"><label>อีเมล</label><input value="${esc(u.email)}" disabled><label>รหัสผ่านใหม่ (เว้นว่างถ้าไม่เปลี่ยน)</label><input id="f3" type="password" autocomplete="new-password"><br><button class="btn" id="saveProfileBtn" onclick="saveProfile()">บันทึก</button></div>
+ <div><label>ชื่อ</label><input id="f1" value="${esc(u.name)}"><label>เบอร์โทร</label><input id="f2" value="${esc(u.phone)}"><label>อีเมล</label><input value="${esc(u.email)}" disabled><label>รหัสผ่านใหม่ (เว้นว่างถ้าไม่เปลี่ยน)</label><input id="f3" type="password" autocomplete="new-password"><br><button class="btn" id="saveProfileBtn" onclick="saveProfile()">บันทึก</button>
+ <div class="line-card"><h3>การแจ้งเตือนผ่าน LINE</h3>${lineBox}</div></div>
  </div></div>`
 }
 function previewAvatar(inp){
@@ -607,4 +673,4 @@ function report(){const R=D.repairs.filter(r=>payInfo(r).status==='paid');const 
 function csv(){const t='เลขที่งาน,ลูกค้า,ประเภทอุปกรณ์,ยี่ห้อ/รุ่น,สถานะ,ค่าใช้จ่าย\n'+D.repairs.map(r=>[r.no,r.name,r.type||'-',(r.brand||'')+' '+(r.model||''),ST[r.status][0],cost(r)].join(',')).join('\n');
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+t],{type:'text/csv'}));a.download='fixit-report.csv';a.click()}
 $('root').innerHTML='<div class="auth"><div class="card" style="text-align:center"><div class="spin"></div>โปรดรอสักครู่... </div></div>';
-DB.init().then(()=>{restore();draw();DB.startLive()}).catch(e=>{alert('ตั้งค่าหรือเชื่อมต่อ Supabase ไม่สำเร็จ: '+e.message);D=seed();draw()});
+DB.init().then(async()=>{try{await handleLineCallback()}catch(e){alert('เชื่อมต่อ LINE ไม่สำเร็จ: '+(e.message||e))}restore();draw();DB.startLive()}).catch(e=>{alert('ตั้งค่าหรือเชื่อมต่อ Supabase ไม่สำเร็จ: '+e.message);D=seed();draw()});

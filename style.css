@@ -2200,3 +2200,17 @@ tr:hover td {
  .pay-amount { font-size: 26px; }
  .pay-admin-actions .btn { width: 100%; margin: 8px 0 0; }
 }
+
+
+/* ===== LINE connection card ===== */
+.line-card{margin-top:22px;padding-top:16px;border-top:1px solid var(--bd)}
+.line-card h3{margin-bottom:12px}
+.btn.line-btn{background:#06c755;color:#fff;border:0}
+.btn.line-btn:hover{background:#05b34c;filter:none}
+.line-connected{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.line-profile{display:flex;align-items:center;gap:12px;min-width:0}
+.line-profile img{width:48px;height:48px;object-fit:cover;border-radius:50%;border:2px solid #06c755;flex-shrink:0}
+.line-profile b{display:block;color:#06a94a}
+.line-profile small{display:block;color:var(--mut);margin-top:3px}
+.line-card .hint{margin-top:8px}
+@media(max-width:600px){.line-connected{align-items:flex-start;flex-direction:column}.line-card .line-btn{width:100%;white-space:normal}}
