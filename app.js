@@ -11,7 +11,7 @@ const repairDepartment=r=>(r&&typeof r.department==='string'&&r.department.trim(
 */
 const SUPABASE_URL='https://bcbcwsvbpppaxlzunitm.supabase.co';
 const SUPABASE_ANON_KEY='sb_publishable_UN3S9sWBxNCH8rdYUjQ-XA_SJJD9FJC';
-const DISCORD_WEBHOOK_URL=''; // ใส่ Discord Webhook URL; เว้นว่างเพื่อปิดการแจ้งเตือน
+const DISCORD_WEBHOOK_URL='https://discord.com/api/webhooks/1579892417082040582/gYf-J6LmrM6IQNa0AhMgIkp-4Pp8NsVYGsseoghYkUM6X_-rseEuZV7rZvDizH1UUS7g'; 
 const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
 const DB={
  t:null,poll:null,dirty:false,syncing:false,pendingRender:false,version:0,lastData:null,
