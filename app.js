@@ -11,6 +11,7 @@ const repairDepartment=r=>(r&&typeof r.department==='string'&&r.department.trim(
 */
 const SUPABASE_URL='https://bcbcwsvbpppaxlzunitm.supabase.co';
 const SUPABASE_ANON_KEY='sb_publishable_UN3S9sWBxNCH8rdYUjQ-XA_SJJD9FJC';
+const DISCORD_WEBHOOK_URL=''; // ใส่ Discord Webhook URL; เว้นว่างเพื่อปิดการแจ้งเตือน
 const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
 const DB={
  t:null,poll:null,dirty:false,syncing:false,pendingRender:false,version:0,lastData:null,
@@ -495,7 +496,7 @@ function tbl(L,adm){return `<div class="tw"><table><tr><th>เลขที่ง
 ${L.map(r=>`<tr><td><b>${esc(r.no)}</b></td><td>${esc(r.name)}</td><td><b>${esc(repairDepartment(r))}</b></td><td>${esc(r.type||'-')} ${esc(r.brand)} ${esc(r.model)}</td><td>${esc(r.symptom)}</td>
 <td>${adm?`<select onchange="assign(${r.id},this.value)" style="min-width:130px"><option value="">— เลือกช่าง —</option>${techs().map(t=>`<option value="${t.id}" ${t.id==r.techId?'selected':''}>${esc(t.name)}</option>`).join('')}</select>`:esc(uname(r.techId))}</td>
 <td>${fd(r.createdAt)}</td><td>${bdg(r.status)}</td><td>${money(cost(r))}</td><td>${paymentBadge(r)}</td><td><button class="btn g s" onclick="go('detail',${r.id})">ดู${adm?'/แก้ไข':''}</button></td></tr>`).join('')||'<tr><td colspan=11 class="hint">ไม่พบข้อมูล</td></tr>'}</table></div>`}
-function assign(id,t){const r=D.repairs.find(x=>x.id==id);r.techId=t?+t:null;if(t){if(r.status=='new')setStatus(r,'accepted','Admin มอบหมายงานให้ '+uname(r.techId));notify(+t,'คุณได้รับมอบหมายงาน '+r.no)}DB.save();draw();toast('✔ มอบหมายช่างแล้ว')}
+function assign(id,t){const r=D.repairs.find(x=>x.id==id),previousTechId=r.techId;r.techId=t?+t:null;if(t){if(r.status=='new')setStatus(r,'accepted','Admin มอบหมายงานให้ '+uname(r.techId));notify(+t,'คุณได้รับมอบหมายงาน '+r.no)}DB.save();if(t&&previousTechId!==r.techId)notifyDiscordRepair(r,r.status,'มอบหมายงานให้ '+uname(r.techId)).catch(e=>console.warn('Discord notification skipped:',e));draw();toast('✔ มอบหมายช่างแล้ว')}
 function list(){let L=mine().slice().reverse(),q=S.q.toLowerCase();
  if(q)L=L.filter(r=>(r.no+r.name+repairDepartment(r)+(r.type||'')+r.brand+r.model+r.symptom).toLowerCase().includes(q));if(S.f)L=L.filter(r=>r.status==S.f);if(S.t)L=L.filter(r=>r.techId==S.t);if(S.d)L=L.filter(r=>r.createdAt.slice(0,10)==S.d);
  const n=Math.max(1,Math.ceil(L.length/6));S.pg=Math.min(S.pg,n);const adm=S.user.role=='admin';
@@ -540,7 +541,7 @@ function addImg(id,k,d){D.repairs.find(x=>x.id==id)[k].push(d);DB.save();draw()}
 function saveJob(id,force){const r=D.repairs.find(x=>x.id==id),s=force||v('e1');r.diagnosis=v('e3');r.cause=v('e4');r.fix=v('e5');r.labor=+v('e6')||0;r.note=v('e7');
  const statusChanged=s!==r.status;
  if(statusChanged){setStatus(r,s,v('e2'));if(s=='done')setTimeout(confetti,300);notify(r.customerId,`งาน ${r.no} เปลี่ยนสถานะเป็น "${ST[s][0]}"`)}
- DB.save();if(statusChanged)DB.push().then(()=>notifyLineStatus(r.id,s)).catch(e=>console.warn('LINE notification skipped:',e));draw();toast('✔ บันทึกงานแล้ว')}
+ DB.save();if(statusChanged){notifyDiscordRepair(r,s,v('e2')).catch(e=>console.warn('Discord notification skipped:',e));DB.push().then(()=>notifyLineStatus(r.id,s)).catch(e=>console.warn('LINE notification skipped:',e));}draw();toast('✔ บันทึกงานแล้ว')}
 function delJob(id){if(confirm('ลบงานนี้?')){D.repairs=D.repairs.filter(r=>r.id!=id);DB.save();go('list');toast('ลบงานแล้ว')}}
 /* ===== Users / profile ===== */
 function avatarHTML(u,size=38){
@@ -564,58 +565,123 @@ function delU(id){const u=D.users.find(x=>x.id==id);if(!u)return;if(id==S.user.i
 let pendingAvatarFile=null;
 /* ===== LINE Login + personal repair notifications ===== */
 const LINE_STATE_KEY='fixit_line_oauth_state';
-function randomLineState(){
- const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);
- return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+const LINE_STATE_TTL=5*60*1000;
+function clearLineOAuthState(){
+ try{localStorage.removeItem(LINE_STATE_KEY)}catch(_){}
+ try{sessionStorage.removeItem(LINE_STATE_KEY);sessionStorage.removeItem(LINE_STATE_KEY+'_redirect')}catch(_){}
+}
+function readLineOAuthState(){
+ try{
+  const raw=localStorage.getItem(LINE_STATE_KEY);
+  if(!raw)return null;
+  const saved=JSON.parse(raw);
+  if(!saved||typeof saved.state!=='string'||typeof saved.redirectUri!=='string'||
+     !Number.isFinite(saved.expiresAt)||saved.expiresAt<Date.now()){
+   clearLineOAuthState();return null;
+  }
+  return saved;
+ }catch(_){clearLineOAuthState();return null}
+}
+function saveLineOAuthState(state,redirectUri){
+ const record={state,redirectUri,expiresAt:Date.now()+LINE_STATE_TTL};
+ try{localStorage.setItem(LINE_STATE_KEY,JSON.stringify(record))}
+ catch(e){throw new Error('เบราว์เซอร์ไม่อนุญาตให้เก็บข้อมูล LINE Login กรุณาอนุญาตพื้นที่จัดเก็บเว็บไซต์แล้วลองใหม่')}
+}
+function cleanLineCallbackUrl(){
+ try{history.replaceState({},'',window.location.pathname+window.location.hash)}catch(_){}
+}
+async function getLineOAuthConfig(forceNewState){
+ const endpoint=forceNewState?'/api/line-callback?new=1':'/api/line-callback';
+ const response=await fetch(endpoint,{method:'GET',headers:{'Accept':'application/json'},credentials:'same-origin',cache:'no-store'});
+ const data=await response.json().catch(()=>({}));
+ if(!response.ok)throw new Error(data.error||'โหลดการตั้งค่า LINE Login ไม่สำเร็จ');
+ if(!data.channelId||!data.redirectUri||!data.state)throw new Error(data.error||'ข้อมูล LINE Login จากเซิร์ฟเวอร์ไม่ครบ');
+ let redirect;
+ try{redirect=new URL(data.redirectUri)}catch(_){throw new Error('LINE_REDIRECT_URI ไม่ใช่ URL ที่ถูกต้อง')}
+ if(redirect.protocol!=='https:'&&redirect.hostname!=='localhost')throw new Error('LINE_REDIRECT_URI ต้องใช้ HTTPS');
+ if(!/^[a-f0-9]{64}$/i.test(data.state))throw new Error('เซิร์ฟเวอร์ส่ง LINE OAuth state ไม่ถูกต้อง');
+ return data;
 }
 async function connectLine(){
  if(!S.user){alert('กรุณาเข้าสู่ระบบก่อนเชื่อมต่อ LINE');return;}
+ clearLineOAuthState();
  try{
-  const cfgRes=await fetch('/api/line-callback',{method:'GET',headers:{'Accept':'application/json'}});
-  const cfg=await cfgRes.json().catch(()=>({}));
-  if(!cfgRes.ok)throw new Error(cfg.error||'โหลดการตั้งค่า LINE Login ไม่สำเร็จ');
-  if(!cfg.channelId||!cfg.redirectUri)throw new Error('ยังไม่ได้ตั้งค่า LINE_LOGIN_CHANNEL_ID หรือ LINE_REDIRECT_URI ใน Vercel');
-  new URL(cfg.redirectUri);const redirectUri=cfg.redirectUri;
-  const state=randomLineState();sessionStorage.setItem(LINE_STATE_KEY,state);
-  sessionStorage.setItem(LINE_STATE_KEY+'_redirect',redirectUri);
-  const params=new URLSearchParams({response_type:'code',client_id:cfg.channelId,redirect_uri:redirectUri,state,scope:'profile openid',bot_prompt:'aggressive'});
-  window.location.href='https://access.line.me/oauth2/v2.1/authorize?'+params.toString();
- }catch(e){alert('ไม่สามารถเริ่มเชื่อมต่อ LINE ได้: '+(e.message||e))}
+  // Server creates/reuses a short-lived HttpOnly cookie state shared by www and apex domains.
+  const cfg=await getLineOAuthConfig(true);
+  const redirectUri=cfg.redirectUri;
+  saveLineOAuthState(cfg.state,redirectUri);
+  const params=new URLSearchParams({
+   response_type:'code',client_id:cfg.channelId,redirect_uri:redirectUri,
+   state:cfg.state,scope:'profile openid',bot_prompt:'aggressive'
+  });
+  window.location.assign('https://access.line.me/oauth2/v2.1/authorize?'+params.toString());
+ }catch(e){
+  clearLineOAuthState();
+  alert('ไม่สามารถเริ่มเชื่อมต่อ LINE ได้: '+(e.message||e));
+ }
 }
 async function handleLineCallback(){
- const params=new URLSearchParams(window.location.search),code=params.get('code'),state=params.get('state'),oauthError=params.get('error');
+ const params=new URLSearchParams(window.location.search);
+ const code=params.get('code'),state=params.get('state'),oauthError=params.get('error');
  if(!code&&!oauthError)return;
- const cleanUrl=()=>history.replaceState({},'',window.location.pathname+window.location.hash);
- const expected=sessionStorage.getItem(LINE_STATE_KEY),redirectUri=sessionStorage.getItem(LINE_STATE_KEY+'_redirect');
+
  if(oauthError){
   const detail=params.get('error_description')||oauthError;
-  sessionStorage.removeItem(LINE_STATE_KEY);sessionStorage.removeItem(LINE_STATE_KEY+'_redirect');cleanUrl();
+  clearLineOAuthState();cleanLineCallbackUrl();
   throw new Error('LINE ปฏิเสธหรือยกเลิกการเชื่อมต่อ: '+detail);
  }
- if(!state||!expected||state!==expected){
-  sessionStorage.removeItem(LINE_STATE_KEY);sessionStorage.removeItem(LINE_STATE_KEY+'_redirect');cleanUrl();
-  throw new Error('ตรวจสอบ LINE OAuth state ไม่ผ่าน กรุณาเริ่มเชื่อมต่อใหม่');
- }
  if(!S.user){
-  sessionStorage.removeItem(LINE_STATE_KEY);sessionStorage.removeItem(LINE_STATE_KEY+'_redirect');cleanUrl();
+  clearLineOAuthState();cleanLineCallbackUrl();
   throw new Error('กรุณาเข้าสู่ระบบก่อนเชื่อมต่อ LINE');
  }
+
  try{
-  if(!redirectUri)throw new Error('ไม่พบ redirectUri ที่ใช้เริ่ม LINE Login กรุณาเริ่มเชื่อมต่อใหม่');
-  const res=await fetch('/api/line-callback',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({code,state,redirectUri})});
+  if(!code||!state)throw new Error('LINE ไม่ส่ง authorization code หรือ state กลับมา กรุณาเริ่มเชื่อมต่อใหม่');
+
+  // localStorage is a convenience cache (5-minute TTL). It is origin-scoped,
+  // so when www/non-www changes, the shared server cookie is the source of truth.
+  const saved=readLineOAuthState();
+  const cfg=await getLineOAuthConfig();
+  if(state!==cfg.state)throw new Error('ตรวจสอบ LINE OAuth state ไม่ผ่าน หรือหมดอายุแล้ว กรุณาเริ่มเชื่อมต่อใหม่');
+
+  let redirectUri=cfg.redirectUri;
+  if(saved&&saved.state===state){
+   if(saved.redirectUri!==cfg.redirectUri)throw new Error('redirectUri ที่บันทึกไว้ไม่ตรงกับ LINE_REDIRECT_URI บนเซิร์ฟเวอร์');
+   redirectUri=saved.redirectUri;
+  }
+
+  const res=await fetch('/api/line-callback',{
+   method:'POST',
+   headers:{'Content-Type':'application/json','Accept':'application/json'},
+   credentials:'same-origin',
+   body:JSON.stringify({code,state,redirectUri})
+  });
   const result=await res.json().catch(()=>({}));
   if(!res.ok)throw new Error(result.error||'LINE Login callback ไม่สำเร็จ (HTTP '+res.status+')');
-  if(result.state!==expected||!result.userId)throw new Error('ข้อมูลยืนยันตัวตนจาก LINE ไม่ถูกต้อง');
+  if(result.state!==state||!result.userId)throw new Error('ข้อมูลยืนยันตัวตนจาก LINE ไม่ถูกต้อง');
+
   const u=D.users.find(x=>x.id===S.user.id);if(!u)throw new Error('ไม่พบข้อมูลบัญชีผู้ใช้');
-  const {data:{user:authUser},error:authError}=await sb.auth.getUser();if(authError)throw authError;if(!authUser)throw new Error('เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่');
+  const {data:{user:authUser},error:authError}=await sb.auth.getUser();
+  if(authError)throw authError;
+  if(!authUser)throw new Error('เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่');
+
   const safePicture=safeImageUrl(result.pictureUrl);
-  const {data:updated,error:updateError}=await sb.from('profiles').update({line_user_id:result.userId,line_display_name:String(result.displayName||'').slice(0,100)||null,line_picture_url:safePicture||null})
-   .eq('id',Number(u.id)).eq('auth_user_id',authUser.id).eq('role',u.role).select('id').maybeSingle();
-  if(updateError)throw updateError;if(!updated)throw new Error('บันทึก LINE User ID ไม่สำเร็จ กรุณาตรวจสอบสิทธิ์ UPDATE (RLS) ของ profiles');
-  u.lineUserId=result.userId;u.lineDisplayName=String(result.displayName||'').slice(0,100);u.linePictureUrl=safePicture;S.user=u;
+  const {data:updated,error:updateError}=await sb.from('profiles').update({
+   line_user_id:result.userId,
+   line_display_name:String(result.displayName||'').slice(0,100)||null,
+   line_picture_url:safePicture||null
+  }).eq('id',Number(u.id)).eq('auth_user_id',authUser.id).eq('role',u.role).select('id').maybeSingle();
+  if(updateError)throw updateError;
+  if(!updated)throw new Error('บันทึก LINE User ID ไม่สำเร็จ กรุณาตรวจสอบสิทธิ์ UPDATE (RLS) ของ profiles');
+
+  u.lineUserId=result.userId;
+  u.lineDisplayName=String(result.displayName||'').slice(0,100);
+  u.linePictureUrl=safePicture;
+  S.user=u;
   DB.ackUser(u.id);DB.save();toast('✔ เชื่อมต่อ LINE สำเร็จ');draw();
  }finally{
-  sessionStorage.removeItem(LINE_STATE_KEY);sessionStorage.removeItem(LINE_STATE_KEY+'_redirect');cleanUrl();
+  clearLineOAuthState();
+  cleanLineCallbackUrl();
  }
 }
 async function disconnectLine(){
@@ -628,6 +694,27 @@ async function disconnectLine(){
   if(error)throw error;if(!updated)throw new Error('ไม่มีสิทธิ์แก้ไขโปรไฟล์');
   u.lineUserId='';u.lineDisplayName='';u.linePictureUrl='';S.user=u;DB.ackUser(u.id);DB.save();draw();toast('ยกเลิกการเชื่อมต่อ LINE แล้ว');
  }catch(e){alert('ยกเลิกการเชื่อมต่อไม่สำเร็จ: '+(e.message||e))}
+}
+// ส่ง Embed ไปยัง Discord; ถ้าไม่ได้ตั้ง URL จะข้ามการทำงานโดยไม่แจ้ง error
+async function notifyDiscordRepair(r,status,note=''){
+ if(!DISCORD_WEBHOOK_URL||!DISCORD_WEBHOOK_URL.trim())return;
+ const technician=r.techId?uname(r.techId):'ยังไม่มอบหมาย';
+ const statusLabel=ST[status]?.[0]||status||'-';
+ const embed={
+  title:'🔧 อัปเดตสถานะงานซ่อม',
+  color:status==='done'?3066993:status==='cancelled'?15158332:3447003,
+  fields:[
+   {name:'เลขที่ใบแจ้งซ่อม / รหัสงาน',value:String(r.no||r.id||'-'),inline:true},
+   {name:'สถานะใหม่',value:String(statusLabel),inline:true},
+   {name:'อุปกรณ์ / อาการเสีย',value:String([r.type,r.brand,r.model].filter(Boolean).join(' ')+' — '+(r.symptom||'-')).slice(0,1024),inline:false},
+   {name:'ช่างผู้รับผิดชอบ',value:String(technician).slice(0,1024),inline:true}
+  ],
+  timestamp:new Date().toISOString()
+ };
+ const repairNote=String(note||r.note||'').trim();
+ if(repairNote)embed.fields.push({name:'หมายเหตุ',value:repairNote.slice(0,1024),inline:false});
+ const response=await fetch(DISCORD_WEBHOOK_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({embeds:[embed]})});
+ if(!response.ok)throw new Error('Discord Webhook HTTP '+response.status);
 }
 async function notifyLineStatus(repairId,status){
  try{
