@@ -774,10 +774,10 @@ async function notifyDiscordRepair(r,status,note=''){
   title:'🔧 อัปเดตสถานะงานซ่อม',
   color:status==='done'?3066993:status==='cancelled'?15158332:3447003,
   fields:[
-   {name:'เลขที่ใบแจ้งซ่อม / รหัสงาน',value:String(r.no||r.id||'-'),inline:true},
+   {name:'เลขที่ใบแจ้งซ่อม',value:String(r.no||r.id||'-'),inline:true},
    {name:'สถานะใหม่',value:String(statusLabel),inline:true},
-   {name:'อุปกรณ์ / อาการเสีย',value:String([r.type,r.brand,r.model].filter(Boolean).join(' ')+' — '+(r.symptom||'-')).slice(0,1024),inline:false},
-   {name:'ช่างผู้รับผิดชอบ',value:String(technician).slice(0,1024),inline:true}
+   {name:'อุปกรณ์ / อาการที่เสีย',value:String([r.type,r.brand,r.model].filter(Boolean).join(' ')+' — '+(r.symptom||'-')).slice(0,1024),inline:false},
+   {name:'ช่างผู้รับผิดชอบงาน',value:String(technician).slice(0,1024),inline:true}
   ],
   timestamp:new Date().toISOString()
  };
