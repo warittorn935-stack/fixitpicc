@@ -1,44 +1,208 @@
-// Vercel Serverless Function: authorize repair staff and DM the repair owner via Discord bot.
-module.exports=async function handler(req,res){
- if(req.method!=='POST')return res.status(405).json({error:'Method not allowed'});
- try{
-  const supabaseUrl=process.env.SUPABASE_URL,anonKey=process.env.SUPABASE_ANON_KEY,serviceRoleKey=process.env.SUPABASE_SERVICE_ROLE_KEY,botToken=process.env.DISCORD_BOT_TOKEN;
-  if(!supabaseUrl||!anonKey||!serviceRoleKey||!botToken)return res.status(500).json({error:'Discord DM service is not configured'});
-  const authHeader=req.headers.authorization||'',accessToken=authHeader.startsWith('Bearer ')?authHeader.slice(7):'';
-  if(!accessToken)return res.status(401).json({error:'Unauthorized'});
-  const authResponse=await fetch(`${supabaseUrl}/auth/v1/user`,{headers:{apikey:anonKey,Authorization:`Bearer ${accessToken}`}});
-  if(!authResponse.ok)return res.status(401).json({error:'Invalid session'});
-  const authUser=await authResponse.json();
-  const {repairId,status}=req.body||{};
-  if(!repairId||!Number.isFinite(Number(repairId))||typeof status!=='string')return res.status(400).json({error:'Invalid repair notification request'});
-  const adminHeaders={apikey:serviceRoleKey,Authorization:`Bearer ${serviceRoleKey}`,'Content-Type':'application/json'};
-  const actorUrl=new URL(`${supabaseUrl}/rest/v1/profiles`);actorUrl.search=new URLSearchParams({auth_user_id:`eq.${authUser.id}`,select:'id,role'}).toString();
-  const actorResponse=await fetch(actorUrl,{headers:adminHeaders});if(!actorResponse.ok)throw new Error('Unable to verify staff profile');
-  const actor=(await actorResponse.json())[0];if(!actor)return res.status(403).json({error:'Profile not found'});
-  if(!['admin','technician'].includes(actor.role))return res.status(403).json({error:'Only repair staff can send status notifications'});
-  const repairUrl=new URL(`${supabaseUrl}/rest/v1/repairs`);repairUrl.search=new URLSearchParams({id:`eq.${Number(repairId)}`,select:'id,customer_id,tech_id,payload'}).toString();
-  const repairResponse=await fetch(repairUrl,{headers:adminHeaders});if(!repairResponse.ok)throw new Error('Unable to load repair');
-  const repairRow=(await repairResponse.json())[0];if(!repairRow?.payload)return res.status(404).json({error:'Repair not found'});
-  if(actor.role!=='admin'&&Number(repairRow.tech_id)!==Number(actor.id))return res.status(403).json({error:'Not authorized for this repair'});
-  const r=repairRow.payload;if(r.status!==status)return res.status(409).json({error:'Repair status has not synced yet'});
-  const customerId=repairRow.customer_id??r.customerId;if(!customerId)return res.status(200).json({ok:true,skipped:true,reason:'no repair owner'});
-  const customerUrl=new URL(`${supabaseUrl}/rest/v1/profiles`);customerUrl.search=new URLSearchParams({id:`eq.${Number(customerId)}`,select:'discord_user_id'}).toString();
-  const customerResponse=await fetch(customerUrl,{headers:adminHeaders});if(!customerResponse.ok)throw new Error('Unable to load repair owner profile');
-  const customer=(await customerResponse.json())[0],discordUserId=customer?.discord_user_id;
-  if(!discordUserId)return res.status(200).json({ok:true,skipped:true,reason:'Discord account not linked'});
-  const statusText=({new:'แจ้งซ่อม',accepted:'รับงาน',checking:'กำลังตรวจสอบ',repairing:'กำลังซ่อม',waiting_parts:'รออะไหล่',done:'ซ่อมเสร็จ',returned:'ส่งคืน',cancelled:'ยกเลิก'})[r.status]||r.status;
-  const embed={title:'🔧 อัปเดตสถานะงานซ่อม',color:r.status==='done'?3066993:r.status==='cancelled'?15158332:3447003,fields:[
-   {name:'เลขที่ใบแจ้งซ่อม / รหัสงาน',value:String(r.no||repairRow.id),inline:true},
-   {name:'สถานะใหม่',value:statusText,inline:true},
-   {name:'อุปกรณ์ / อาการเสีย',value:String([r.type,r.brand,r.model].filter(Boolean).join(' ')+' — '+(r.symptom||'-')).slice(0,1024),inline:false},
-   {name:'ช่างผู้รับผิดชอบ',value:String(r.techId?'มีผู้รับผิดชอบแล้ว':'ยังไม่มอบหมาย'),inline:true}
-  ],timestamp:new Date().toISOString(),footer:{text:'PICC IT FixIT System'}};
-  const note=String(r.note||'').trim();if(note)embed.fields.push({name:'หมายเหตุ',value:note.slice(0,1024),inline:false});
-  const dmResponse=await fetch('https://discord.com/api/v10/users/@me/channels',{method:'POST',headers:{Authorization:`Bot ${botToken}`,'Content-Type':'application/json'},body:JSON.stringify({recipient_id:String(discordUserId)})});
-  const dm=await dmResponse.json().catch(()=>({}));
-  if(!dmResponse.ok||!dm.id){console.error('Discord create DM failed:',dmResponse.status,dm);return res.status(502).json({error:'เปิดห้อง DM ไม่สำเร็จ ผู้ใช้อาจปิดรับข้อความจากบอท หรือบอทไม่มีเซิร์ฟเวอร์ร่วมกับผู้ใช้'})}
-  const messageResponse=await fetch(`https://discord.com/api/v10/channels/${encodeURIComponent(dm.id)}/messages`,{method:'POST',headers:{Authorization:`Bot ${botToken}`,'Content-Type':'application/json'},body:JSON.stringify({embeds:[embed]})});
-  if(!messageResponse.ok){const details=await messageResponse.text();console.error('Discord DM send failed:',messageResponse.status,details);return res.status(502).json({error:'ส่ง Discord DM ไม่สำเร็จ'})}
-  return res.status(200).json({ok:true});
- }catch(error){console.error('Discord DM notification error:',error);return res.status(500).json({error:'Discord DM notification failed'})}
+// Vercel Serverless Function: Discord shared-channel notifications + targeted DMs.
+// Secrets are read only from Vercel Environment Variables; never put webhook URLs in app.js.
+const STATUS_LABELS = {
+  new: 'แจ้งซ่อมใหม่', accepted: 'รับงานแล้ว', checking: 'กำลังตรวจสอบ',
+  repairing: 'กำลังซ่อม', waiting_parts: 'รออะไหล่', done: 'ซ่อมเสร็จ',
+  returned: 'ส่งคืนแล้ว', cancelled: 'ยกเลิกงาน'
+};
+
+const EVENT_LABELS = {
+  new_repair: 'มีงานซ่อมใหม่เข้าระบบ',
+  assigned: 'มีการมอบหมายงานให้ช่าง',
+  status: 'อัปเดตสถานะงานซ่อม',
+  payment_submitted: 'ลูกค้าส่งสลิปชำระเงิน',
+  payment_approved: 'อนุมัติการชำระเงินแล้ว',
+  payment_rejected: 'ปฏิเสธสลิปการชำระเงิน'
+};
+
+function json(res, status, body) {
+  return res.status(status).json(body);
+}
+
+async function readJson(response) {
+  return response.json().catch(() => ({}));
+}
+
+async function discordSendDM(botToken, discordUserId, embed) {
+  if (!discordUserId) return { skipped: true };
+  const dmResponse = await fetch('https://discord.com/api/v10/users/@me/channels', {
+    method: 'POST',
+    headers: { Authorization: `Bot ${botToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ recipient_id: String(discordUserId) })
+  });
+  const dm = await readJson(dmResponse);
+  if (!dmResponse.ok || !dm.id) throw new Error(`Discord DM channel HTTP ${dmResponse.status}`);
+
+  const messageResponse = await fetch(`https://discord.com/api/v10/channels/${encodeURIComponent(dm.id)}/messages`, {
+    method: 'POST',
+    headers: { Authorization: `Bot ${botToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ embeds: [embed], allowed_mentions: { parse: [] } })
+  });
+  if (!messageResponse.ok) throw new Error(`Discord DM message HTTP ${messageResponse.status}`);
+  return { sent: true };
+}
+
+async function discordSendWebhook(url, embed) {
+  if (!url) return { skipped: true };
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ embeds: [embed], allowed_mentions: { parse: [] } })
+  });
+  if (!response.ok) throw new Error(`Discord channel webhook HTTP ${response.status}`);
+  return { sent: true };
+}
+
+module.exports = async function handler(req, res) {
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST');
+    return json(res, 405, { error: 'Method not allowed' });
+  }
+
+  const supabaseUrl = process.env.SUPABASE_URL;
+  const anonKey = process.env.SUPABASE_ANON_KEY;
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const botToken = process.env.DISCORD_BOT_TOKEN;
+  const statusWebhook = process.env.DISCORD_STATUS_WEBHOOK_URL;
+  const staffWebhook = process.env.DISCORD_STAFF_WEBHOOK_URL;
+
+  if (!supabaseUrl || !anonKey || !serviceRoleKey || !botToken || !statusWebhook || !staffWebhook) {
+    return json(res, 500, { error: 'Discord service is not fully configured in Vercel Environment Variables' });
+  }
+
+  try {
+    const authHeader = req.headers.authorization || '';
+    const accessToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
+    if (!accessToken) return json(res, 401, { error: 'Unauthorized' });
+
+    const authResponse = await fetch(`${supabaseUrl}/auth/v1/user`, {
+      headers: { apikey: anonKey, Authorization: `Bearer ${accessToken}` }
+    });
+    if (!authResponse.ok) return json(res, 401, { error: 'Invalid session' });
+    const authUser = await readJson(authResponse);
+
+    const { repairId, eventType, status, eventKey } = req.body || {};
+    const allowedEvents = ['new_repair', 'assigned', 'status', 'payment_submitted', 'payment_approved', 'payment_rejected'];
+    if (!Number.isSafeInteger(Number(repairId)) || Number(repairId) <= 0 || !allowedEvents.includes(eventType) ||
+        typeof eventKey !== 'string' || eventKey.length < 12 || eventKey.length > 180) {
+      return json(res, 400, { error: 'Invalid Discord notification request' });
+    }
+
+    const adminHeaders = {
+      apikey: serviceRoleKey,
+      Authorization: `Bearer ${serviceRoleKey}`,
+      'Content-Type': 'application/json'
+    };
+    const profileUrl = new URL(`${supabaseUrl}/rest/v1/profiles`);
+    profileUrl.search = new URLSearchParams({ auth_user_id: `eq.${authUser.id}`, select: 'id,role,active' }).toString();
+    const actorResponse = await fetch(profileUrl, { headers: adminHeaders });
+    if (!actorResponse.ok) throw new Error('Unable to verify actor profile');
+    const actor = (await readJson(actorResponse))[0];
+    if (!actor || actor.active === false) return json(res, 403, { error: 'Active profile not found' });
+
+    const repairUrl = new URL(`${supabaseUrl}/rest/v1/repairs`);
+    repairUrl.search = new URLSearchParams({ id: `eq.${Number(repairId)}`, select: 'id,customer_id,tech_id,payload' }).toString();
+    const repairResponse = await fetch(repairUrl, { headers: adminHeaders });
+    if (!repairResponse.ok) throw new Error('Unable to load repair');
+    const repairRow = (await readJson(repairResponse))[0];
+    if (!repairRow || !repairRow.payload) return json(res, 404, { error: 'Repair not found' });
+
+    const repair = repairRow.payload;
+    const customerId = Number(repairRow.customer_id ?? repair.customerId);
+    const techId = Number(repairRow.tech_id ?? repair.techId) || null;
+    const isAdmin = actor.role === 'admin';
+    const isAssignedTech = actor.role === 'technician' && techId === Number(actor.id);
+    const isOwner = actor.role === 'customer' && customerId === Number(actor.id);
+
+    if (eventType === 'new_repair' && (!isOwner || repair.status !== 'new'))
+      return json(res, 403, { error: 'Only the repair owner can announce a new repair' });
+    if (eventType === 'assigned' && (!isAdmin || !techId))
+      return json(res, 403, { error: 'Only an administrator can announce an assignment' });
+    if (eventType === 'status' && (!(isAdmin || isAssignedTech) || typeof status !== 'string' || repair.status !== status || !STATUS_LABELS[status]))
+      return json(res, 403, { error: 'Not authorized for this repair status event' });
+    if (eventType === 'payment_submitted' && (!isOwner || repair.payment?.status !== 'pending_verify'))
+      return json(res, 403, { error: 'Only the repair owner can announce a submitted slip' });
+    if (eventType === 'payment_approved' && (!isAdmin || repair.payment?.status !== 'paid'))
+      return json(res, 403, { error: 'Only an administrator can announce approved payment' });
+    if (eventType === 'payment_rejected' && (!isAdmin || repair.payment?.status !== 'rejected'))
+      return json(res, 403, { error: 'Only an administrator can announce rejected payment' });
+
+    // Atomically claim an event key. Retries of the same client event will not send twice.
+    const claimResponse = await fetch(`${supabaseUrl}/rest/v1/rpc/fixit_claim_discord_event`, {
+      method: 'POST', headers: adminHeaders,
+      body: JSON.stringify({ p_event_key: eventKey, p_event_type: eventType, p_repair_id: Number(repairId) })
+    });
+    if (!claimResponse.ok) throw new Error('Discord event deduplication SQL is not installed');
+    const claimResult = await readJson(claimResponse);
+    const claimed = Array.isArray(claimResult) ? claimResult[0] : claimResult;
+    if (claimed === false || claimed?.fixit_claim_discord_event === false)
+      return json(res, 200, { ok: true, duplicate: true });
+
+    const statusText = STATUS_LABELS[repair.status] || repair.status || '-';
+    const paymentText = ({ pending_verify: 'รอตรวจสอบสลิป', paid: 'ชำระเงินแล้ว', rejected: 'สลิปไม่ผ่าน', unpaid: 'รอชำระเงิน' })[repair.payment?.status] || '-';
+    const embed = {
+      title: `🔧 ${EVENT_LABELS[eventType]}`,
+      color: eventType === 'payment_rejected' || repair.status === 'cancelled' ? 15158332 :
+        eventType === 'payment_approved' || repair.status === 'done' ? 3066993 : 3447003,
+      fields: [
+        { name: 'เลขที่ใบแจ้งซ่อม', value: String(repair.no || repairRow.id), inline: true },
+        { name: 'สถานะงาน', value: String(statusText), inline: true },
+        { name: 'อุปกรณ์', value: String([repair.type, repair.brand, repair.model].filter(Boolean).join(' ') || '-').slice(0, 1024), inline: true },
+        { name: 'อาการเสีย', value: String(repair.symptom || '-').slice(0, 1024), inline: false },
+        { name: 'แผนกวิชา', value: String(repair.department || '-').slice(0, 1024), inline: true },
+        { name: 'ช่างผู้รับผิดชอบ', value: techId ? 'มีช่างผู้รับผิดชอบแล้ว' : 'รอมอบหมายช่าง', inline: true }
+      ],
+      timestamp: new Date().toISOString(),
+      footer: { text: 'PICC IT FixIT System' }
+    };
+    if (eventType.startsWith('payment_')) embed.fields.push({ name: 'สถานะการชำระเงิน', value: paymentText, inline: true });
+
+    const deliveryErrors = [];
+    const deliveries = await Promise.allSettled([
+      discordSendWebhook(statusWebhook, embed),
+      discordSendWebhook(staffWebhook, embed)
+    ]);
+    deliveries.forEach((result) => { if (result.status === 'rejected') deliveryErrors.push(result.reason.message); });
+
+    const profileById = async (id) => {
+      if (!id) return null;
+      const url = new URL(`${supabaseUrl}/rest/v1/profiles`);
+      url.search = new URLSearchParams({ id: `eq.${Number(id)}`, select: 'id,role,active,discord_user_id' }).toString();
+      const response = await fetch(url, { headers: adminHeaders });
+      if (!response.ok) throw new Error('Unable to load Discord recipient profile');
+      return (await readJson(response))[0] || null;
+    };
+
+    const recipientIds = new Set();
+    if (['assigned', 'status', 'payment_submitted', 'payment_approved', 'payment_rejected'].includes(eventType) && techId)
+      recipientIds.add(techId);
+    if (['status', 'payment_approved', 'payment_rejected'].includes(eventType) && customerId)
+      recipientIds.add(customerId);
+
+    const recipients = await Promise.all([...recipientIds].map(profileById));
+    if (eventType === 'payment_submitted') {
+      const adminsUrl = new URL(`${supabaseUrl}/rest/v1/profiles`);
+      adminsUrl.search = new URLSearchParams({ role: 'eq.admin', active: 'eq.true', select: 'id,role,active,discord_user_id' }).toString();
+      const adminsResponse = await fetch(adminsUrl, { headers: adminHeaders });
+      if (adminsResponse.ok) recipients.push(...await readJson(adminsResponse));
+    }
+
+    const uniqueRecipients = [...new Map(recipients.filter(x => x && x.active !== false && x.discord_user_id)
+      .map(x => [String(x.discord_user_id), x])).values()];
+    const dmResults = await Promise.allSettled(uniqueRecipients.map(x => discordSendDM(botToken, x.discord_user_id, embed)));
+    dmResults.forEach((result) => { if (result.status === 'rejected') deliveryErrors.push(result.reason.message); });
+
+    // Mark as completed even when a recipient has disabled DMs: do not duplicate successful channel posts on retries.
+    const eventUrl = new URL(`${supabaseUrl}/rest/v1/discord_notification_events`);
+    eventUrl.search = new URLSearchParams({ event_key: `eq.${eventKey}` }).toString();
+    await fetch(eventUrl, {
+      method: 'PATCH', headers: { ...adminHeaders, Prefer: 'return=minimal' },
+      body: JSON.stringify({ status: 'completed', completed_at: new Date().toISOString(), last_error: deliveryErrors.join('; ').slice(0, 1000) || null })
+    });
+
+    return json(res, 200, { ok: true, partial: deliveryErrors.length > 0, dmRecipients: uniqueRecipients.length });
+  } catch (error) {
+    console.error('Discord event notification error:', error);
+    return json(res, 500, { error: 'Discord notification failed; the main repair workflow is unaffected' });
+  }
 };
