@@ -11,7 +11,6 @@ const repairDepartment=r=>(r&&typeof r.department==='string'&&r.department.trim(
 */
 const SUPABASE_URL='https://bcbcwsvbpppaxlzunitm.supabase.co';
 const SUPABASE_ANON_KEY='sb_publishable_UN3S9sWBxNCH8rdYUjQ-XA_SJJD9FJC';
-const DISCORD_WEBHOOK_URL='https://discord.com/api/webhooks/1583339559867908139/tLfFAGcfJnd4kt4NSThNC5mAmRRKuk4zpUuWnjRDwox_pAdpaJvqRhiHr4SkXEOAEXAj'; 
 const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
 const DB={
  t:null,poll:null,dirty:false,syncing:false,pendingRender:false,version:0,lastData:null,
@@ -333,6 +332,7 @@ async function submitPayment(id){
   const {data:{publicUrl}}=sb.storage.from('slips').getPublicUrl(uploadedPath);
   await updatePaymentViaRpc(r,'submit',publicUrl,null);
   D.users.filter(u=>u.role==='admin'&&u.active!==false).forEach(a=>notify(a.id,`มีสลิปชำระเงินงาน ${r.no} รอตรวจสอบ`));
+  notifyDiscordEvent(r.id,'payment_submitted',{eventKey:`fixit:${r.id}:payment_submitted:${r.payment?.submittedAt||r.history?.[r.history.length-1]?.at||'latest'}`}).catch(e=>console.warn('Discord payment notification skipped:',e));
   DB.save();PAYFILE=null;PAYPREVIEW='';
   const preview=$('paymentSlipPreview');if(preview)preview.innerHTML='';
   toast('ส่งสลิปเรียบร้อย รอแอดมินตรวจสอบ');draw();
@@ -350,6 +350,7 @@ async function approveSlip(id){
  try{
   await updatePaymentViaRpc(r,'approve',null,null);
   notify(r.customerId,`สลิปงาน ${r.no} ได้รับการอนุมัติแล้ว ชำระเงินเรียบร้อย`);
+  notifyDiscordEvent(r.id,'payment_approved',{eventKey:`fixit:${r.id}:payment_approved:${r.payment?.paidAt||r.history?.[r.history.length-1]?.at||'latest'}`}).catch(e=>console.warn('Discord payment notification skipped:',e));
   DB.save();draw();toast('✔ อนุมัติการชำระเงินแล้ว');
  }catch(e){btns.forEach(b=>b.disabled=false);alert('อนุมัติสลิปไม่สำเร็จ: '+(e.message||'กรุณาตรวจสอบสิทธิ์และ RPC'))}
 }
@@ -362,6 +363,7 @@ async function rejectSlip(id){
  try{
   await updatePaymentViaRpc(r,'reject',null,reason);
   notify(r.customerId,`สลิปงาน ${r.no} ถูกปฏิเสธ: ${reason} กรุณาตรวจสอบและส่งใหม่`);
+  notifyDiscordEvent(r.id,'payment_rejected',{eventKey:`fixit:${r.id}:payment_rejected:${r.payment?.submittedAt||r.history?.[r.history.length-1]?.at||'latest'}`}).catch(e=>console.warn('Discord payment notification skipped:',e));
   DB.save();draw();toast('ปฏิเสธสลิปแล้ว');
  }catch(e){btns.forEach(b=>b.disabled=false);alert('ปฏิเสธสลิปไม่สำเร็จ: '+(e.message||'กรุณาตรวจสอบสิทธิ์และ RPC'))}
 }
@@ -496,7 +498,7 @@ function tbl(L,adm){return `<div class="tw"><table><tr><th>เลขที่ง
 ${L.map(r=>`<tr><td><b>${esc(r.no)}</b></td><td>${esc(r.name)}</td><td><b>${esc(repairDepartment(r))}</b></td><td>${esc(r.type||'-')} ${esc(r.brand)} ${esc(r.model)}</td><td>${esc(r.symptom)}</td>
 <td>${adm?`<select onchange="assign(${r.id},this.value)" style="min-width:130px"><option value="">— เลือกช่าง —</option>${techs().map(t=>`<option value="${t.id}" ${t.id==r.techId?'selected':''}>${esc(t.name)}</option>`).join('')}</select>`:esc(uname(r.techId))}</td>
 <td>${fd(r.createdAt)}</td><td>${bdg(r.status)}</td><td>${money(cost(r))}</td><td>${paymentBadge(r)}</td><td><button class="btn g s" onclick="go('detail',${r.id})">ดู${adm?'/แก้ไข':''}</button></td></tr>`).join('')||'<tr><td colspan=11 class="hint">ไม่พบข้อมูล</td></tr>'}</table></div>`}
-function assign(id,t){const r=D.repairs.find(x=>x.id==id),previousTechId=r.techId;r.techId=t?+t:null;if(t){if(r.status=='new')setStatus(r,'accepted','Admin มอบหมายงานให้ '+uname(r.techId));notify(+t,'คุณได้รับมอบหมายงาน '+r.no)}DB.save();if(t&&previousTechId!==r.techId)notifyDiscordRepair(r,r.status,'มอบหมายงานให้ '+uname(r.techId)).catch(e=>console.warn('Discord notification skipped:',e));draw();toast('✔ มอบหมายช่างแล้ว')}
+function assign(id,t){const r=D.repairs.find(x=>x.id==id),previousTechId=r.techId;r.techId=t?+t:null;if(t){if(r.status=='new')setStatus(r,'accepted','Admin มอบหมายงานให้ '+uname(r.techId));notify(+t,'คุณได้รับมอบหมายงาน '+r.no)}DB.save();if(t&&previousTechId!==r.techId)persistThenNotifyDiscord(r,'assigned',{eventKey:`fixit:${r.id}:assigned:${r.techId}`}).catch(e=>console.warn('Discord notification skipped:',e));draw();toast('✔ มอบหมายช่างแล้ว')}
 function list(){let L=mine().slice().reverse(),q=S.q.toLowerCase();
  if(q)L=L.filter(r=>(r.no+r.name+repairDepartment(r)+(r.type||'')+r.brand+r.model+r.symptom).toLowerCase().includes(q));if(S.f)L=L.filter(r=>r.status==S.f);if(S.t)L=L.filter(r=>r.techId==S.t);if(S.d)L=L.filter(r=>r.createdAt.slice(0,10)==S.d);
  const n=Math.max(1,Math.ceil(L.length/6));S.pg=Math.min(S.pg,n);const adm=S.user.role=='admin';
@@ -518,7 +520,7 @@ function newForm(){const u=S.user;return `<h1>แจ้งซ่อมใหม�
 function setStatus(r,s,note){r.status=s;r.history.push({status:s,at:new Date().toISOString(),note:note||''})}
 function submitNew(){const department=v('n10').trim();if(!department||!DEPARTMENTS.includes(department))return alert('กรุณาเลือกแผนกวิชาก่อนส่งใบแจ้งซ่อม');if(!v('n3').trim())return alert('กรุณาระบุประเภทอุปกรณ์');if(!v('n7').trim()||!v('n4').trim())return alert('กรอกยี่ห้อและอาการเสีย');const id=Date.now(),no='JOB-2026-'+String(id).slice(-8);D.seq.r=Math.max(D.seq.r,id+1);
 const r={id,no,customerId:S.user.id,customerLineUserId:S.user.lineUserId||'',techId:null,name:v('n1'),phone:v('n2'),department,type:v('n3'),brand:v('n4'),model:v('n5'),serial:v('n6'),symptom:v('n7'),detail:v('n8'),images:TMP,before:[],after:[],date:v('n9'),createdAt:new Date().toISOString(),status:'new',diagnosis:'',cause:'',fix:'',parts:[],labor:0,note:'',history:[]};
- setStatus(r,'new','ลูกค้าส่งใบแจ้งซ่อม');D.repairs.push(r);D.users.filter(x=>x.role=='admin').forEach(a=>notify(a.id,'มีงานใหม่ '+no+' รอมอบหมายช่าง'));TMP=[];DB.save();go('detail',id);toast('✔ สร้างใบแจ้งซ่อมแล้ว: '+no);confetti()}
+ setStatus(r,'new','ลูกค้าส่งใบแจ้งซ่อม');D.repairs.push(r);D.users.filter(x=>x.role=='admin').forEach(a=>notify(a.id,'มีงานใหม่ '+no+' รอมอบหมายช่าง'));TMP=[];DB.save();persistThenNotifyDiscord(r,'new_repair',{eventKey:`fixit:${r.id}:new_repair`}).catch(e=>console.warn('Discord notification skipped:',e));go('detail',id);toast('✔ สร้างใบแจ้งซ่อมแล้ว: '+no);confetti()}
 /* ===== Detail ===== */
 function imgs(a){return a.length?`<div class="imgs">${a.map(s=>`<img src="${imgSrc(s)}" alt="รูปประกอบงาน">`).join('')}</div>`:'<span class="hint">ไม่มีรูป</span>'}
 function detail(){const r=D.repairs.find(x=>x.id==S.id);if(!r)return'ไม่พบงาน';const role=S.user.role,edit=role!='customer';
@@ -541,7 +543,7 @@ function addImg(id,k,d){D.repairs.find(x=>x.id==id)[k].push(d);DB.save();draw()}
 function saveJob(id,force){const r=D.repairs.find(x=>x.id==id),s=force||v('e1');r.diagnosis=v('e3');r.cause=v('e4');r.fix=v('e5');r.labor=+v('e6')||0;r.note=v('e7');
  const statusChanged=s!==r.status;
  if(statusChanged){setStatus(r,s,v('e2'));if(s=='done')setTimeout(confetti,300);notify(r.customerId,`งาน ${r.no} เปลี่ยนสถานะเป็น "${ST[s][0]}"`)}
- DB.save();if(statusChanged){notifyDiscordRepair(r,s,v('e2')).catch(e=>console.warn('Discord notification skipped:',e));notifyDiscordDM(r.id,s);DB.push().then(()=>notifyLineStatus(r.id,s)).catch(e=>console.warn('LINE notification skipped:',e));}draw();toast('✔ บันทึกงานแล้ว')}
+ DB.save();if(statusChanged){persistThenNotifyDiscord(r,'status',{status:s,eventKey:`fixit:${r.id}:status:${s}:${r.history?.[r.history.length-1]?.at||'latest'}`}).catch(e=>console.warn('Discord notification skipped:',e));DB.push().then(()=>notifyLineStatus(r.id,s)).catch(e=>console.warn('LINE notification skipped:',e));}draw();toast('✔ บันทึกงานแล้ว')}
 function delJob(id){if(confirm('ลบงานนี้?')){D.repairs=D.repairs.filter(r=>r.id!=id);DB.save();go('list');toast('ลบงานแล้ว')}}
 /* ===== Users / profile ===== */
 function avatarHTML(u,size=38){
@@ -753,38 +755,28 @@ async function disconnectDiscord(){
   u.discordUserId='';u.discordUsername='';S.user=u;DB.ackUser(u.id);DB.save();draw();toast('ยกเลิกการเชื่อมต่อ Discord แล้ว');
  }catch(e){alert('ยกเลิกการเชื่อมต่อไม่สำเร็จ: '+(e.message||e))}
 }
-async function notifyDiscordDM(repairId,status){
+async function notifyDiscordEvent(repairId,eventType,extra={}){
  try{
   const {data:{session},error}=await sb.auth.getSession();if(error||!session?.access_token)return;
-  for(let attempt=0;attempt<4;attempt++){
-   const response=await fetch('/api/notify-discord-user',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.access_token},body:JSON.stringify({repairId,status})});
-   if(response.ok)return;const result=await response.json().catch(()=>({}));
-   if(response.status!==409||attempt===3){console.warn('Discord DM notification skipped:',result.error||response.status);return;}
-   await new Promise(resolve=>setTimeout(resolve,700*(attempt+1)));
-  }
- }catch(e){console.warn('Discord DM notification skipped:',e)}
+  const eventKey=extra.eventKey||`fixit:${repairId}:${eventType}:${extra.status||''}:${Date.now()}`;
+  const response=await fetch('/api/notify-discord-user',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.access_token},body:JSON.stringify({repairId,eventType,status:extra.status||null,eventKey})});
+  const result=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(result.error||`HTTP ${response.status}`);
+  if(result.skipped)console.info('Discord notification skipped:',result.reason);
+  return result;
+ }catch(e){console.warn('Discord notification skipped:',e);}
 }
-
-// ส่ง Embed ไปยัง Discord; ถ้าไม่ได้ตั้ง URL จะข้ามการทำงานโดยไม่แจ้ง error
-async function notifyDiscordRepair(r,status,note=''){
- if(!DISCORD_WEBHOOK_URL||!DISCORD_WEBHOOK_URL.trim())return;
- const technician=r.techId?uname(r.techId):'ยังไม่มอบหมาย';
- const statusLabel=ST[status]?.[0]||status||'-';
- const embed={
-  title:'🔧 อัปเดตสถานะงานซ่อม',
-  color:status==='done'?3066993:status==='cancelled'?15158332:3447003,
-  fields:[
-   {name:'เลขที่ใบแจ้งซ่อม',value:String(r.no||r.id||'-'),inline:true},
-   {name:'สถานะใหม่',value:String(statusLabel),inline:true},
-   {name:'อุปกรณ์ / อาการที่เสีย',value:String([r.type,r.brand,r.model].filter(Boolean).join(' ')+' — '+(r.symptom||'-')).slice(0,1024),inline:false},
-   {name:'ช่างผู้รับผิดชอบงาน',value:String(technician).slice(0,1024),inline:true}
-  ],
-  timestamp:new Date().toISOString()
- };
- const repairNote=String(note||r.note||'').trim();
- if(repairNote)embed.fields.push({name:'หมายเหตุ',value:repairNote.slice(0,1024),inline:false});
- const response=await fetch(DISCORD_WEBHOOK_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({embeds:[embed]})});
- if(!response.ok)throw new Error('Discord Webhook HTTP '+response.status);
+async function persistThenNotifyDiscord(r,eventType,extra={}){
+ // Wait for the existing Supabase repair write to finish before the server reads it.
+ clearTimeout(DB.t);
+ for(let attempt=0;attempt<8;attempt++){
+  if(DB.syncing){await new Promise(resolve=>setTimeout(resolve,250));continue;}
+  await DB.push();
+  if(!DB.dirty)break;
+  await new Promise(resolve=>setTimeout(resolve,300));
+ }
+ if(DB.dirty){console.warn('Discord notification skipped because repair data is not synced yet');return;}
+ return notifyDiscordEvent(r.id,eventType,extra);
 }
 async function notifyLineStatus(repairId,status){
  try{
@@ -808,8 +800,8 @@ function profile(){
   ? `<div class="line-connected"><div class="line-profile">${u.linePictureUrl?`<img src="${imgSrc(u.linePictureUrl)}" alt="LINE profile">`:''}<div><b>เชื่อมต่อ LINE แล้ว</b><div>${esc(u.lineDisplayName||'บัญชี LINE')}</div><small>รับการแจ้งเตือนสถานะงานซ่อมผ่าน LINE</small></div></div><button class="btn r s" type="button" onclick="disconnectLine()">ยกเลิกการเชื่อมต่อ</button></div>`
   : `<button class="btn line-btn" type="button" onclick="connectLine()">เชื่อมต่อ LINE เพื่อรับแจ้งเตือน</button><div class="hint">ระบบจะส่งข้อความเมื่อสถานะใบแจ้งซ่อมของคุณมีการเปลี่ยนแปลง</div>`;
   const discordBox=u.discordUserId
-   ? `<div class="line-connected"><div><b>เชื่อมต่อ Discord แล้ว</b><div>${esc(u.discordUsername||'บัญชี Discord')}</div><small>รับข้อความส่วนตัวเมื่อสถานะงานซ่อมเปลี่ยนแปลง</small></div><button class="btn r s" type="button" onclick="disconnectDiscord()">ยกเลิกการเชื่อมต่อ</button></div>`
-   : `<button class="btn" type="button" style="background:#5865F2" onclick="connectDiscord()">เชื่อมต่อ Discord เพื่อรับ DM</button><div class="hint">รับข้อความส่วนตัวเมื่อสถานะงานซ่อมเปลี่ยนแปลง โปรดเปิดรับ DM จากบอทใน Discord Server</div>`;
+   ? `<div class="line-connected"><div><b>เชื่อมต่อ Discord แล้ว</b><div>${esc(u.discordUsername||'บัญชี Discord')}</div><small>รับข้อความส่วนตัวเมื่อมีเหตุการณ์ที่เกี่ยวข้องกับงานซ่อม</small></div><button class="btn r s" type="button" onclick="disconnectDiscord()">ยกเลิกการเชื่อมต่อ</button></div>`
+   : `<button class="btn" type="button" style="background:#5865F2" onclick="connectDiscord()">เชื่อมต่อ Discord เพื่อรับ DM</button><div class="hint">รับข้อความส่วนตัวเมื่อมีเหตุการณ์ที่เกี่ยวข้องกับงานซ่อม โปรดเปิดรับ DM จากบอทใน Discord Server</div>`;
 
  return `<h1>ข้อมูลส่วนตัว</h1><div class="card"><div class="profile-layout">
  <div class="profile-photo-wrap"><div class="profile-avatar-preview">${preview}</div><div class="profile-avatar-controls"><label for="avatarFile">รูปประจำตัว</label><input id="avatarFile" type="file" accept="image/jpeg,image/png,image/webp,image/gif" onchange="previewAvatar(this)"><div class="hint"></div><div class="hint" id="avatarStatus" aria-live="polite"></div></div></div>
