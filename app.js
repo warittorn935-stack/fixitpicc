@@ -11,7 +11,7 @@ const repairDepartment=r=>(r&&typeof r.department==='string'&&r.department.trim(
 */
 const SUPABASE_URL='https://bcbcwsvbpppaxlzunitm.supabase.co';
 const SUPABASE_ANON_KEY='sb_publishable_UN3S9sWBxNCH8rdYUjQ-XA_SJJD9FJC';
-const DISCORD_WEBHOOK_URL='https://discord.com/api/webhooks/1579900701058924736/W_WXnglaenzPvyaFXrYBc3Mjg70pzypDilbZa1Fe0KLA2sCX1B4Kca2vpcq5A-u2yPHc'; 
+const DISCORD_WEBHOOK_URL='https://discord.com/api/webhooks/1583339559867908139/tLfFAGcfJnd4kt4NSThNC5mAmRRKuk4zpUuWnjRDwox_pAdpaJvqRhiHr4SkXEOAEXAj'; 
 const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
 const DB={
  t:null,poll:null,dirty:false,syncing:false,pendingRender:false,version:0,lastData:null,
