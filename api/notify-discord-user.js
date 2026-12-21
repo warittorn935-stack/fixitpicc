@@ -81,10 +81,16 @@ module.exports = async function handler(req, res) {
     if (!authResponse.ok) return json(res, 401, { error: 'Invalid session' });
     const authUser = await readJson(authResponse);
 
+    // Require verified email for privileged notification workflow.
+    if (!authUser.email_confirmed_at) {
+      return json(res, 403, { error: 'กรุณายืนยันอีเมลก่อนใช้งานระบบ' });
+    }
+
     const { repairId, eventType, status, eventKey } = req.body || {};
     const allowedEvents = ['new_repair', 'assigned', 'status', 'payment_submitted', 'payment_approved', 'payment_rejected'];
     if (!Number.isSafeInteger(Number(repairId)) || Number(repairId) <= 0 || !allowedEvents.includes(eventType) ||
-        typeof eventKey !== 'string' || eventKey.length < 12 || eventKey.length > 180) {
+        typeof eventKey !== 'string' || eventKey.length < 12 || eventKey.length > 180 ||
+        !/^[A-Za-z0-9:_-]+$/.test(eventKey)) {
       return json(res, 400, { error: 'Invalid Discord notification request' });
     }
 
