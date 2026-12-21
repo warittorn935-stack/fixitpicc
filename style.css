@@ -2214,3 +2214,21 @@ tr:hover td {
 .line-profile small{display:block;color:var(--mut);margin-top:3px}
 .line-card .hint{margin-top:8px}
 @media(max-width:600px){.line-connected{align-items:flex-start;flex-direction:column}.line-card .line-btn{width:100%;white-space:normal}}
+
+
+/* ===== Supabase email confirmation modal ===== */
+.email-confirm-overlay{position:fixed;inset:0;z-index:120;background:rgba(7,17,48,.72);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:18px;animation:fade .2s}
+.email-confirm-card{position:relative;width:100%;max-width:470px;max-height:92vh;overflow:auto;background:var(--card);color:var(--tx);border:1px solid var(--bd);border-radius:22px;padding:30px 26px 24px;text-align:center;box-shadow:0 28px 90px #0006;animation:pop .28s cubic-bezier(.2,.8,.3,1.1)}
+.email-confirm-x{position:absolute;top:12px;right:12px;width:34px;height:34px;border:0;border-radius:50%;background:var(--bg);color:var(--mut);font-size:24px;cursor:pointer}
+.email-confirm-icon{width:68px;height:68px;margin:4px auto 16px;display:grid;place-items:center;border-radius:50%;background:color-mix(in srgb,var(--pri) 13%,transparent);color:var(--pri);font-size:32px}
+.email-confirm-card h2{margin:0 0 10px;font-size:24px;font-weight:700}
+.email-confirm-card p{margin:8px 0;color:var(--mut);line-height:1.65}
+.email-confirm-address{margin:16px 0;padding:12px 14px;border-radius:12px;background:var(--bg);border:1px solid var(--bd);font-weight:700;overflow-wrap:anywhere;color:var(--pri)}
+.email-confirm-spam{font-size:13px!important}
+.email-confirm-status{min-height:22px;margin:10px 0;font-size:13px;line-height:1.5}
+.email-confirm-status.success{color:var(--ok)}.email-confirm-status.error{color:var(--bad)}
+.email-confirm-resend,.email-confirm-login{width:100%;margin-top:8px;justify-content:center}
+.email-confirm-resend:disabled{opacity:.65;cursor:not-allowed}
+.email-confirm-foot{margin-top:16px;font-size:12px;color:var(--mut);line-height:1.6}
+body.email-confirm-open{overflow:hidden}
+@media(max-width:480px){.email-confirm-card{padding:26px 18px 20px;border-radius:18px}.email-confirm-card h2{font-size:21px}}
