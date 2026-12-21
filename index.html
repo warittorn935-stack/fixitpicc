@@ -1,224 +1,32 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="th">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>root@yourbox — we were here</title>
-<meta name="description" content="security notice // nothing taken // sudoghost9977">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
-<style>
-  *{box-sizing:border-box}
-  body{margin:0;background:#000;color:#00ff41;
-    font-family:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
-    font-size:13px;line-height:1.6;-webkit-font-smoothing:antialiased;}
-  ::selection{background:#00ff41;color:#000}
-
-  #rain{position:fixed;inset:0;width:100%;height:100%;opacity:.3;z-index:0}
-  .inner{position:relative;z-index:2;max-width:680px;margin:0 auto;padding:26px 20px 34px}
-
-  .art{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
-    font-size:clamp(5px,1.7vw,10px);line-height:1.02;color:#00ff41;
-    text-shadow:0 0 9px rgba(0,255,65,.55);white-space:pre;margin:0;letter-spacing:0}
-
-  .mq{overflow:hidden;border-top:1px dashed #00571a;border-bottom:1px dashed #00571a;margin:14px 0 20px;padding:4px 0}
-  .mq span{display:inline-block;white-space:nowrap;animation:slide 24s linear infinite;font-size:11px;letter-spacing:.06em}
-  @keyframes slide{from{transform:translateX(100%)}to{transform:translateX(-100%)}}
-
-  .ln{white-space:pre-wrap;word-break:break-word}
-  .dim{color:#1f8f3f}
-  .red{color:#ff2b2b;text-shadow:0 0 8px rgba(255,43,43,.4)}
-  .amb{color:#ffb020}
-  .wht{color:#c9ffd6}
-  .hi{color:#00ff41;text-shadow:0 0 8px rgba(0,255,65,.6)}
-  .big{color:#e8fff0;font-size:15px;line-height:1.55}
-
-  .cur{display:inline-block;width:8px;height:1.05em;background:#00ff41;vertical-align:-2px;
-    animation:bl 1s steps(1) infinite;box-shadow:0 0 8px #00ff41}
-  @keyframes bl{0%,49%{opacity:1}50%,100%{opacity:0}}
-
-  .box{border:1px solid #00571a;background:rgba(0,20,5,.55);padding:10px 12px;margin:6px 0 0}
-  .btn{color:#00ff41;text-decoration:none;border:1px solid #00571a;padding:0 5px;font-size:11px;
-    cursor:pointer;background:#001a06;font-family:inherit;display:inline-block}
-  .btn:hover{background:#00ff41;color:#000;border-color:#00ff41}
-
-  #idle{display:none}
-  .foot{margin-top:22px;padding-top:10px;border-top:1px dashed #00571a;font-size:11px;color:#1f8f3f}
-  @media (prefers-reduced-motion: reduce){.cur{animation:none}.mq span{animation:none}}
-</style>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="google-site-verification" content="iw_mVJ1A6SVVtfKjm9ln-yJjZym-jUIhoJ9MLxP3sfg" />
+    <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-KNWT9Q9L"></script>
+    <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="icon" type="image/png" sizes="192x192" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/favicon.png" />
+    <title>PICC IT FixIT System | ระบบแจ้งซ่อมคอมพิวเตอร์และอุปกรณ์ IT วิทยาลัยการอาชีพปราจีนบุรี</title>
+    <meta name="description" content="PICC IT FixIT System ระบบแจ้งซ่อมคอมพิวเตอร์และอุปกรณ์ IT ออนไลน์ วิทยาลัยการอาชีพปราจีนบุรี สำหรับแจ้งปัญหา ติดตามสถานะงานซ่อม และให้บริการด้านเทคโนโลยีสารสนเทศภายในวิทยาลัย">
+    <link rel="canonical" href="https://www.fixit-picc.site/" />
+    <link rel="stylesheet" href="style.css">
+    <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"PICC IT FixIT System","alternateName":"fixit-picc","url":"https://www.fixit-picc.site/","description":"ระบบแจ้งซ่อมคอมพิวเตอร์และอุปกรณ์ IT สำหรับวิทยาลัยการอาชีพปราจีนบุรี","provider":{"@type":"EducationalOrganization","name":"วิทยาลัยการอาชีพปราจีนบุรี","address":{"@type":"PostalAddress","addressLocality":"หน้าเมือง","addressRegion":"ปราจีนบุรี","addressCountry":"TH"}}}</script>
 </head>
 <body>
+    <div id="root"></div>
 
-<canvas id="rain"></canvas>
-
-<div class="inner">
-
-<pre class="art"> ██████╗ ██╗   ██╗██████╗  ██████╗
-██╔════╝ ██║   ██║██╔══██╗██╔═══██╗
-╚█████╗  ██║   ██║██║  ██║██║   ██║
- ╚═══██╗ ██║   ██║██║  ██║██║   ██║
-██████╔╝ ╚██████╔╝██████╔╝╚██████╔╝
- ██████╗ ██╗  ██╗ ██████╗ ███████╗████████╗
-██╔════╝ ██║  ██║██╔═══██╗██╔════╝╚══██╔══╝
-██║  ███╗███████║██║   ██║███████╗   ██║
-██║   ██║██╔══██║██║   ██║╚════██║   ██║
-╚██████╔╝██║  ██║╚██████╔╝███████║   ██║
- ╚═════╝ ╚═╝  ╚═╝ ╚═════╝ ╚══════╝   ╚═╝</pre>
-
-<div class="mq"><span>&gt;&gt;&gt; no alarm fired &nbsp;//&nbsp; no error page &nbsp;//&nbsp; nobody noticed &nbsp;//&nbsp; we did &nbsp;//&nbsp; 3 ways in &nbsp;//&nbsp; nothing taken &nbsp;//&nbsp; origin: not your timezone &nbsp;//&nbsp; this is a courtesy, not a warning shot &nbsp;//&nbsp; stay patched &nbsp;&lt;&lt;&lt;</span></div>
-
-<div class="ln dim">$ ssh root@yourbox</div>
-<div class="ln dim">Last login: Sun Dec 21 03:14:07 UTC 2026 from 127.0.0.1</div>
-<div class="ln dim">You have new mail. You always ignore it.</div>
-<div class="ln">&nbsp;</div>
-
-<div id="stream"></div>
-
-<div class="ln" id="idle">
-  <span class="hi">root@yourbox</span>:<span class="dim">~</span># <span class="cur"></span>
-</div>
-
-<div class="foot">
-  <div class="ln">report 2026-12-21T03:14Z &nbsp;|&nbsp; ref A-0417 &nbsp;|&nbsp; nothing taken &nbsp;|&nbsp; signed <span class="wht">sudoghost9977</span></div>
-  <div class="ln dim" style="margin-top:4px;">// answer within 7 days and this stays between us &nbsp;// we are not the only ones who looked</div>
-</div>
-
-</div>
-
-<!--
-  we were here.
-  no payloads. no dump. no shell left behind.
-  if you are reading this and still not answering -- just patch it.
-  -- sudoghost9977 / 2026-12-21T03:14Z / ref A-0417
--->
-
-<script>
-const CHAT = 'https://us29.chatzy.com/m/48970558983855';
-const MAIL = 'sudoghost9977@proton.me';
-const stream = document.getElementById('stream');
-const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-const script = [
-  {t:'cmd', s:'whoami'},
-  {t:'out', s:'<span class="wht">sudoghost9977</span> <span class="dim">// the one who looked</span>'},
-  {t:'out', s:''},
-  {t:'cmd', s:'env | grep -E "TZ|LANG"'},
-  {t:'out', s:'<span class="dim">LANG=C.UTF-8</span>'},
-  {t:'out', s:'<span class="dim">TZ=UTC</span>'},
-  {t:'out', s:''},
-  {t:'cmd', s:'./scan --target yoursite --mode passive'},
-  {t:'out', s:'<span class="dim">[.] passive only. no payloads, no dump, no shell left behind.</span>'},
-  {t:'out', s:'<span class="dim">[.] time inside: 00:41:12</span>'},
-  {t:'out', s:'<span class="dim">[.] doors found: 3</span>'},
-  {t:'out', s:''},
-  {t:'out', s:'<span class="red">[!] HIGH</span>   stored xss on your contact form &mdash; runs in every visitor\'s browser'},
-  {t:'out', s:'<span class="amb">[!] MED </span>   idor on /api/doc &mdash; any id, no ownership check. one number, whole archive'},
-  {t:'out', s:'<span class="dim">[!] LOW </span>   /admin indexed, no rate limit &mdash; 4,102 attempts before it cared'},
-  {t:'out', s:''},
-  {t:'out', s:'<span class="dim">[+] bytes copied: 0 &nbsp;|&nbsp; accounts made: 0 &nbsp;|&nbsp; backdoors: 0</span>'},
-  {t:'out', s:'<span class="dim">[+] kept for you: request log + screencast, released on contact</span>'},
-  {t:'out', s:''},
-  {t:'out', s:'<span class="big">You did not find these. We did.</span>'},
-  {t:'out', s:'<span class="dim">Nobody emailed you. That is the part worth worrying about.</span>'},
-  {t:'out', s:'<span class="dim">Right now it is us &mdash; and we only want a thank you. Tomorrow it is someone who wants something.</span>'},
-  {t:'out', s:''},
-  {t:'cmd', s:'cat contact.txt'},
-  {t:'out', s:'<div class="box">'},
-  {t:'out', s:'<span class="dim">chat&nbsp;&nbsp; :</span> <a class="btn" href="' + CHAT + '" target="_blank" rel="noopener">open</a> <button class="btn" data-copy="' + CHAT + '">copy</button> <span class="dim">us29.chatzy.com/m/48970558983855</span>'},
-  {t:'out', s:'<span class="dim">email&nbsp; :</span> <a class="btn" href="mailto:' + MAIL + '?subject=Re:%20your%20website">mail</a> <button class="btn" data-copy="' + MAIL + '">copy</button> <span class="wht">sudoghost9977@proton.me</span>'},
-  {t:'out', s:'<span class="dim">handle :</span> <span class="wht">sudoghost9977</span>'},
-  {t:'out', s:'</div>'},
-  {t:'out', s:''},
-  {t:'out', s:'<span class="dim">greetz: nobody yet. you are the first to know.</span>'},
-  {t:'out', s:''}
-];
-
-function line(html){
-  const d = document.createElement('div');
-  d.className = 'ln';
-  d.innerHTML = html;
-  stream.appendChild(d);
-  return d;
-}
-
-function typeCmd(text, done){
-  const d = line('<span class="hi">root@yourbox</span>:<span class="dim">~</span># <span class="cmd"></span>');
-  const target = d.querySelector('.cmd');
-  const cur = document.createElement('span');
-  cur.className = 'cur';
-  d.appendChild(cur);
-  let i = 0;
-  (function step(){
-    if (i <= text.length){ target.textContent = text.slice(0, i++); setTimeout(step, reduce ? 0 : 42); }
-    else { cur.remove(); setTimeout(done, reduce ? 0 : 200); }
-  })();
-}
-
-let idx = 0;
-function next(){
-  if (idx >= script.length){ document.getElementById('idle').style.display = 'block'; wire(); return; }
-  const item = script[idx++];
-  if (item.t === 'cmd') typeCmd(item.s, next);
-  else { line(item.s); setTimeout(next, reduce ? 0 : 65); }
-}
-setTimeout(next, 500);
-
-function wire(){
-  document.querySelectorAll('[data-copy]').forEach(b => {
-    b.addEventListener('click', async () => {
-      const v = b.getAttribute('data-copy');
-      try { await navigator.clipboard.writeText(v); }
-      catch (e) {
-        const t = document.createElement('textarea');
-        t.value = v;
-        document.body.appendChild(t); t.select();
-        document.execCommand('copy'); t.remove();
-      }
-      const o = b.textContent;
-      b.textContent = 'copied';
-      setTimeout(() => { b.textContent = o; }, 1600);
-    });
-  });
-}
-
-(function(){
-  const c = document.getElementById('rain');
-  const x = c.getContext('2d');
-  const chars = 'ｦｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789sudoghost';
-  const fs = 14;
-  let cols = [], w = 0, h = 0;
-
-  function size(){
-    w = c.width = c.offsetWidth;
-    h = c.height = c.offsetHeight;
-    cols = Array(Math.ceil(w / fs)).fill(0).map(() => Math.random() * h / fs);
-  }
-  size();
-  addEventListener('resize', size);
-
-  if (reduce){
-    x.fillStyle = 'rgba(0,255,65,.6)';
-    for (let i = 0; i < cols.length; i++){
-      x.font = fs + 'px monospace';
-      x.fillText(chars[Math.random() * chars.length | 0], i * fs, cols[i] * fs);
-    }
-    return;
-  }
-
-  setInterval(() => {
-    x.fillStyle = 'rgba(0,0,0,.08)';
-    x.fillRect(0, 0, w, h);
-    x.font = fs + 'px monospace';
-    for (let i = 0; i < cols.length; i++){
-      const ch = chars[Math.random() * chars.length | 0];
-      x.fillStyle = Math.random() > .97 ? '#c9ffd6' : '#00ff41';
-      x.fillText(ch, i * fs, cols[i] * fs);
-      cols[i] = cols[i] * fs > h && Math.random() > .975 ? 0 : cols[i] + 1;
-    }
-  }, 62);
-})();
-</script>
-
+    <!-- Load Supabase before the application script. -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <script src="app.js"></script>
 </body>
 </html>
