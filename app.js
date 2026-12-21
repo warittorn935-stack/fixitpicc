@@ -19,11 +19,13 @@ const DB={
   if(!SUPABASE_URL.startsWith('https://')||SUPABASE_ANON_KEY.includes('YOUR_'))throw new Error('กรุณาตั้งค่า SUPABASE_URL และ SUPABASE_ANON_KEY ก่อนใช้งาน');
   const {data:{session},error}=await sb.auth.getSession();if(error)throw error;
   D=seed();
+  if(session?.user && !session.user.email_confirmed_at){S.emailConfirmEmail=session.user.email||'';S.emailConfirmRequired=true;S.user=null;return;}
   if(session)await this.pull();
  },
  async pull(){
   const {data:{user},error:ue}=await sb.auth.getUser();if(ue)throw ue;
   if(!user){D=seed();return}
+  if(!user.email_confirmed_at){S.emailConfirmEmail=user.email||S.emailConfirmEmail;S.emailConfirmRequired=true;S.user=null;D=seed();return}
   const [pr,rr,nn]=await Promise.all([
    sb.from('profiles').select('id,auth_user_id,name,email,role,phone,active,avatar,line_user_id,line_display_name,line_picture_url,discord_user_id,discord_username'),
    sb.from('repairs').select('id,customer_id,tech_id,payload'),
@@ -152,7 +154,7 @@ function seed(){
  return{users,repairs,notifs:[{id:1,userId:1,text:'มีงานใหม่ JOB-2026-0008 รอมอบหมายช่าง',read:false,at:'2026-09-05T10:00'}],seq:{u:10,r:11,n:2}};
 }
 let D=DB.load();
-let S={user:null,page:'login',id:null,q:'',f:'',t:'',d:'',pg:1,menu:false,np:false,modal:null,reg:false,dark:false,pendingPage:null,pendingId:null};
+let S={user:null,page:'login',id:null,q:'',f:'',t:'',d:'',pg:1,menu:false,np:false,modal:null,reg:false,dark:false,pendingPage:null,pendingId:null,emailConfirmEmail:'',emailConfirmRequired:false,emailResendUntil:0,emailResendTimer:null};
 document.addEventListener('click',e=>{const b=e.target.closest('.btn');if(!b)return;const r=b.getBoundingClientRect(),d=Math.max(r.width,r.height),x=document.createElement('span');x.className='rip';x.style.cssText='width:'+d+'px;height:'+d+'px;left:'+(e.clientX-r.left-d/2)+'px;top:'+(e.clientY-r.top-d/2)+'px';b.appendChild(x);setTimeout(()=>x.remove(),600)});
 function confetti(){const c=['#1d4ed8','#38bdf8','#f59e0b','#22c55e','#ef4444','#a855f7'];for(let i=0;i<48;i++){const e=document.createElement('i');e.className='cf';e.style.cssText='left:'+Math.random()*100+'vw;background:'+c[i%6]+';--d:'+(1.6+Math.random()*1.6)+'s;--x:'+(Math.random()*160-80)+'px;--r:'+(Math.random()*720-360)+'deg;animation-delay:'+Math.random()*.4+'s';document.body.appendChild(e);setTimeout(()=>e.remove(),3800)}}
 function prog(r){const f=['new','accepted','checking','repairing','waiting_parts','done','returned'],p=r.status=='cancelled'?0:Math.round(f.indexOf(r.status)/6*100);return `<div class="card"><div class="hint" style="display:flex;justify-content:space-between"><span>ความคืบหน้างานซ่อม</span><b>${p}%</b></div><div class="prog"><i style="width:${p}%"></i></div></div>`}
@@ -397,21 +399,58 @@ async function login(email,pw){
   if(!identifier.includes('@')){const {data,error}=await sb.rpc('lookup_login_email',{p_identifier:identifier});if(error)throw error;emailToUse=data||'';}
   if(!emailToUse)return authErr('ไม่พบบัญชีผู้ใช้นี้');
   const {data,error}=await sb.auth.signInWithPassword({email:emailToUse,password});
-  if(error)throw error;
+  if(error){
+   if(/email not confirmed|confirm your email|email confirmation/i.test(error.message||'')){showEmailConfirm(emailToUse);return;}
+   throw error;
+  }
+  if(!data.user?.email_confirmed_at){S.emailConfirmEmail=data.user?.email||emailToUse;S.emailConfirmRequired=true;await sb.auth.signOut();showEmailConfirm(S.emailConfirmEmail);return;}
+  S.emailConfirmRequired=false;
   await DB.pull();
   const u=D.users.find(x=>x.email.toLowerCase()===data.user.email.toLowerCase());
   if(!u||!u.active){await sb.auth.signOut();return authErr('บัญชีนี้ถูกปิดใช้งานหรือยังไม่มีโปรไฟล์');}
-  closeAuth();S.user=u;S.intro=true;const requested=S.pendingPage,requestedId=S.pendingId;S.pendingPage=null;S.pendingId=null;const allowed=requested&&MENU[u.role].some(m=>m[0]===requested);go(allowed?requested:'dash',allowed?requestedId:null);popup('👋 เข้าสู่ระบบสำเร็จ','ยินดีต้อนรับกลับ คุณ'+u.name+' ('+RL[u.role]+')');
+  closeAuth();closeEmailConfirm(false);S.user=u;S.intro=true;const requested=S.pendingPage,requestedId=S.pendingId;S.pendingPage=null;S.pendingId=null;const allowed=requested&&MENU[u.role].some(m=>m[0]===requested);go(allowed?requested:'dash',allowed?requestedId:null);popup('👋 เข้าสู่ระบบสำเร็จ','ยินดีต้อนรับกลับ คุณ'+u.name+' ('+RL[u.role]+')');
  }catch(e){authErr(e.message==='Invalid login credentials'?'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง':e.message||'เข้าสู่ระบบไม่สำเร็จ')}
 }
 async function register(){
  const n=v('rn').trim(),e=v('re').trim().toLowerCase(),p=v('rp'),phone=v('rt');
  if(!n||!e||!p)return authErr('กรอกข้อมูลให้ครบ');if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e))return authErr('รูปแบบอีเมลไม่ถูกต้อง');if(p.length<6)return authErr('รหัสผ่านอย่างน้อย 6 ตัวอักษร');
- try{const {data,error}=await sb.auth.signUp({email:e,password:p,options:{data:{name:n,phone}}});if(error)throw error;
-  setReg(false);
-  if(data.session){await DB.pull();const u=D.users.find(x=>x.email.toLowerCase()===e);if(u){S.user=u;S.page='dash';draw();popup('🎉 สมัครสมาชิกสำเร็จ','ยินดีต้อนรับคุณ '+u.name)}}
-  else{popup('สมัครสมาชิกสำเร็จ','กรุณายืนยันอีเมลก่อนเข้าสู่ระบบ แล้วใช้ชื่อผู้ใช้หรืออีเมลพร้อมรหัสผ่านที่สมัครไว้');$('em').value=e;$('pw').focus();}
+ try{const {data,error}=await sb.auth.signUp({email:e,password:p,options:{data:{name:n,phone},emailRedirectTo:'https://fixit-picc.site'}});if(error)throw error;
+  closeAuth();
+  if(data.session && data.user?.email_confirmed_at){await DB.pull();const u=D.users.find(x=>x.email.toLowerCase()===e);if(u){S.user=u;S.page='dash';draw();popup('🎉 สมัครสมาชิกสำเร็จ','ยินดีต้อนรับคุณ '+u.name)}}
+  else{S.emailConfirmEmail=data.user?.email||e;S.emailConfirmRequired=true;showEmailConfirm(S.emailConfirmEmail);}
  }catch(err){authErr(err.message||'สมัครสมาชิกไม่สำเร็จ')}
+}
+const EMAIL_CONFIRM_REDIRECT='https://fixit-picc.site';
+function showEmailConfirm(email){
+ S.emailConfirmEmail=(email||S.emailConfirmEmail||'').trim();S.emailConfirmRequired=true;
+ let modal=$('emailConfirmModal');if(modal){const em=modal.querySelector('[data-confirm-email]');if(em)em.textContent=S.emailConfirmEmail;return;}
+ modal=document.createElement('div');modal.id='emailConfirmModal';modal.className='email-confirm-overlay';modal.setAttribute('role','dialog');modal.setAttribute('aria-modal','true');modal.setAttribute('aria-labelledby','emailConfirmTitle');
+ modal.innerHTML=`<section class="email-confirm-card"><button type="button" class="email-confirm-x" data-email-close aria-label="ปิด">×</button><div class="email-confirm-icon" aria-hidden="true">✉</div><h2 id="emailConfirmTitle">รอการยืนยันอีเมล</h2><p>โปรดเช็กอีเมลของคุณเพื่อยืนยันการเข้าใช้งานเว็บไซต์ PICC IT FixIT System</p><div class="email-confirm-address" data-confirm-email></div><p class="email-confirm-spam">อย่าลืมตรวจสอบโฟลเดอร์ <b>Spam / Junk</b> หรืออีเมลขยะ หากไม่พบข้อความในกล่องจดหมายเข้า</p><div class="email-confirm-status" data-confirm-status role="status" aria-live="polite"></div><button type="button" class="btn cta email-confirm-resend" data-email-resend>ส่งอีเมลยืนยันอีกครั้ง</button><button type="button" class="btn g email-confirm-login" data-email-login>กลับไปหน้าเข้าสู่ระบบ</button><div class="email-confirm-foot">หลังยืนยันอีเมลจากลิงก์ในข้อความแล้ว ให้กลับมาเปิดเว็บไซต์นี้และเข้าสู่ระบบตามปกติ</div></section>`;
+ modal.querySelector('[data-confirm-email]').textContent=S.emailConfirmEmail||'ไม่พบอีเมล';
+ modal.querySelector('[data-email-resend]').addEventListener('click',resendConfirmEmail);
+ modal.querySelector('[data-email-login]').addEventListener('click',()=>closeEmailConfirm(true));
+ modal.querySelector('[data-email-close]').addEventListener('click',()=>closeEmailConfirm(true));
+ modal.addEventListener('click',e=>{if(e.target===modal)closeEmailConfirm(true)});
+ ($('email-confirm-mount')||document.body).appendChild(modal);document.body.classList.add('email-confirm-open');
+}
+function closeEmailConfirm(backToLogin=true){
+ const modal=$('emailConfirmModal');if(modal)modal.remove();document.body.classList.remove('email-confirm-open');
+ if(S.emailResendTimer){clearInterval(S.emailResendTimer);S.emailResendTimer=null;}
+ if(backToLogin && !S.user){S.emailConfirmRequired=false;draw();openAuth(false);if(S.emailConfirmEmail&&$('em'))$('em').value=S.emailConfirmEmail;}
+}
+async function resendConfirmEmail(){
+ const modal=$('emailConfirmModal');if(!modal)return;const btn=modal.querySelector('[data-email-resend]'),status=modal.querySelector('[data-confirm-status]');
+ if(Date.now()<S.emailResendUntil){setResendCountdown();return;}
+ if(!S.emailConfirmEmail){status.textContent='ไม่พบอีเมล กรุณากลับไปสมัครสมาชิกหรือเข้าสู่ระบบอีกครั้ง';status.className='email-confirm-status error';return;}
+ btn.disabled=true;status.textContent='กำลังส่งอีเมลยืนยัน...';status.className='email-confirm-status';
+ try{const {error}=await sb.auth.resend({type:'signup',email:S.emailConfirmEmail,options:{emailRedirectTo:EMAIL_CONFIRM_REDIRECT}});if(error)throw error;
+  status.textContent='ส่งอีเมลยืนยันอีกครั้งแล้ว กรุณาตรวจสอบกล่องจดหมายและ Spam/Junk';status.className='email-confirm-status success';S.emailResendUntil=Date.now()+60000;setResendCountdown();
+ }catch(e){status.textContent='ส่งอีเมลไม่สำเร็จ: '+(e.message||'กรุณาลองใหม่');status.className='email-confirm-status error';btn.disabled=false;}
+}
+function setResendCountdown(){
+ const modal=$('emailConfirmModal');if(!modal)return;const btn=modal.querySelector('[data-email-resend]');if(!btn)return;
+ if(S.emailResendTimer){clearInterval(S.emailResendTimer);S.emailResendTimer=null;}
+ const tick=()=>{const left=Math.max(0,Math.ceil((S.emailResendUntil-Date.now())/1000));if(left>0){btn.disabled=true;btn.textContent=`ส่งอีกครั้งได้ใน ${left} วินาที`;}else{btn.disabled=false;btn.textContent='ส่งอีเมลยืนยันอีกครั้ง';if(S.emailResendTimer){clearInterval(S.emailResendTimer);S.emailResendTimer=null;}}};tick();if(Date.now()<S.emailResendUntil)S.emailResendTimer=setInterval(tick,1000);
 }
 async function logout(){try{await sb.auth.signOut()}catch(e){}S.user=null;S.page='login';D=seed();draw()}
 function restore(){try{const u=S.user&&D.users.find(u=>u.id==S.user.id&&u.active);if(!u){S.user=null;return}S.user=u;S.page='dash';S.id=null;S.anim=true}catch(e){S.user=null}}
@@ -894,4 +933,4 @@ function report(){const R=D.repairs.filter(r=>payInfo(r).status==='paid');const 
 function csv(){const t='เลขที่งาน,ลูกค้า,ประเภทอุปกรณ์,ยี่ห้อ/รุ่น,สถานะ,ค่าใช้จ่าย\n'+D.repairs.map(r=>[r.no,r.name,r.type||'-',(r.brand||'')+' '+(r.model||''),ST[r.status][0],cost(r)].join(',')).join('\n');
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+t],{type:'text/csv'}));a.download='fixit-report.csv';a.click()}
 $('root').innerHTML='<div class="auth"><div class="card" style="text-align:center"><div class="spin"></div>โปรดรอสักครู่... </div></div>';
-DB.init().then(async()=>{try{await handleLineCallback();await handleDiscordCallback()}catch(e){alert('เชื่อมต่อบัญชีไม่สำเร็จ: '+(e.message||e))}restore();draw();DB.startLive()}).catch(e=>{alert('ตั้งค่าหรือเชื่อมต่อ Supabase ไม่สำเร็จ: '+e.message);D=seed();draw()});
+DB.init().then(async()=>{try{await handleLineCallback();await handleDiscordCallback()}catch(e){alert('เชื่อมต่อบัญชีไม่สำเร็จ: '+(e.message||e))}restore();draw();if(S.emailConfirmRequired)showEmailConfirm(S.emailConfirmEmail);DB.startLive()}).catch(e=>{alert('ตั้งค่าหรือเชื่อมต่อ Supabase ไม่สำเร็จ: '+e.message);D=seed();draw()});
