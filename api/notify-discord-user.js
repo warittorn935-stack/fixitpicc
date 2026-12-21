@@ -7,7 +7,7 @@ const STATUS_LABELS = {
 };
 
 const EVENT_LABELS = {
-  new_repair: 'มีงานซ่อมใหม่เข้าระบบ',
+  new_ticket: 'มีใบแจ้งซ่อมใหม่เข้าระบบ',
   assigned: 'มีการมอบหมายงานให้ช่าง',
   status: 'อัปเดตสถานะงานซ่อม',
   payment_submitted: 'ลูกค้าส่งสลิปชำระเงิน',
@@ -87,7 +87,7 @@ module.exports = async function handler(req, res) {
     }
 
     const { repairId, eventType, status, eventKey } = req.body || {};
-    const allowedEvents = ['new_repair', 'assigned', 'status', 'payment_submitted', 'payment_approved', 'payment_rejected'];
+    const allowedEvents = ['new_ticket', 'assigned', 'status', 'payment_submitted', 'payment_approved', 'payment_rejected'];
     if (!Number.isSafeInteger(Number(repairId)) || Number(repairId) <= 0 || !allowedEvents.includes(eventType) ||
         typeof eventKey !== 'string' || eventKey.length < 12 || eventKey.length > 180 ||
         !/^[A-Za-z0-9:_-]+$/.test(eventKey)) {
@@ -120,7 +120,7 @@ module.exports = async function handler(req, res) {
     const isAssignedTech = actor.role === 'technician' && techId === Number(actor.id);
     const isOwner = actor.role === 'customer' && customerId === Number(actor.id);
 
-    if (eventType === 'new_repair' && (!isOwner || repair.status !== 'new'))
+    if (eventType === 'new_ticket' && (!isOwner || repair.status !== 'new'))
       return json(res, 403, { error: 'Only the repair owner can announce a new repair' });
     if (eventType === 'assigned' && (!isAdmin || !techId))
       return json(res, 403, { error: 'Only an administrator can announce an assignment' });
