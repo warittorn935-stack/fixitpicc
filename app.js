@@ -411,9 +411,28 @@ async function login(email,pw){
   closeAuth();closeEmailConfirm(false);S.user=u;S.intro=true;const requested=S.pendingPage,requestedId=S.pendingId;S.pendingPage=null;S.pendingId=null;const allowed=requested&&MENU[u.role].some(m=>m[0]===requested);go(allowed?requested:'dash',allowed?requestedId:null);popup('👋 เข้าสู่ระบบสำเร็จ','ยินดีต้อนรับกลับ คุณ'+u.name+' ('+RL[u.role]+')');
  }catch(e){authErr(e.message==='Invalid login credentials'?'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง':e.message||'เข้าสู่ระบบไม่สำเร็จ')}
 }
+// Email domain allowlist: add your college domain(s) here, e.g. 'picc.ac.th'
+const SIGNUP_EMAIL_DOMAIN_ALLOWLIST = new Set([
+ 'gmail.com','hotmail.com','outlook.com','live.com','yahoo.com','icloud.com',
+ // 'picc.ac.th'
+]);
+function isAllowedSignupEmail(email){
+ const normalized=String(email||'').trim().toLowerCase();
+ const parts=normalized.split('@');
+ return parts.length===2 && SIGNUP_EMAIL_DOMAIN_ALLOWLIST.has(parts[1]);
+}
+function isSafeSignupName(name){
+ // Reject HTML/script-like characters; allow normal Thai/English names and common punctuation.
+ return typeof name==='string' && name.length<=100 && !/[<>"'`]/.test(name) &&
+        !/[\u0000-\u001f\u007f]/.test(name) && name.trim().length>0;
+}
 async function register(){
  const n=v('rn').trim(),e=v('re').trim().toLowerCase(),p=v('rp'),phone=v('rt');
- if(!n||!e||!p)return authErr('กรอกข้อมูลให้ครบ');if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e))return authErr('รูปแบบอีเมลไม่ถูกต้อง');if(p.length<6)return authErr('รหัสผ่านอย่างน้อย 6 ตัวอักษร');
+ if(!n||!e||!p)return authErr('กรอกข้อมูลให้ครบ');
+ if(!isSafeSignupName(n))return authErr('ชื่อผู้ใช้ไม่ถูกต้อง กรุณาใช้ชื่อปกติและห้ามใส่ HTML');
+ if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e))return authErr('รูปแบบอีเมลไม่ถูกต้อง');
+ if(!isAllowedSignupEmail(e))return authErr('กรุณาใช้อีเมลหลักเท่านั้น (ไม่อนุญาตให้ใช้อีเมลชั่วคราว)');
+ if(p.length<6)return authErr('รหัสผ่านอย่างน้อย 6 ตัวอักษร');
  try{const {data,error}=await sb.auth.signUp({email:e,password:p,options:{data:{name:n,phone},emailRedirectTo:'https://fixit-picc.site'}});if(error)throw error;
   closeAuth();
   if(data.session && data.user?.email_confirmed_at){await DB.pull();const u=D.users.find(x=>x.email.toLowerCase()===e);if(u){S.user=u;S.page='dash';draw();popup('🎉 สมัครสมาชิกสำเร็จ','ยินดีต้อนรับคุณ '+u.name)}}
