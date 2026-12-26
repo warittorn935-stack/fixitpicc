@@ -481,7 +481,7 @@ function strength(el){const p=el.value;let n=0;if(p.length>=6)n++;if(/[A-Z]/.tes
 function setReg(r){S.reg=r;$('af').innerHTML=formHTML();$('tabs').className='tabs'+(r?' r':'')}
 function formHTML(){return S.reg?
 `<div class="fld" style="--i:0"><label>👤 ชื่อ-นามสกุล</label><input id="rn" placeholder="เช่น วริทธิ์ธร นะครับ"></div>
-<div class="fld" style="--i:1"><label>✉️ อีเมล</label><input id="re" type="email" placeholder="name@email.com"><div class="hint" style="margin-top:4px">ใช้อีเมลจริงเพื่อรับเมลต้อนรับ · สามารถใช้ชื่อที่กรอกตอนสมัครเพื่อเข้าสู่ระบบได้</div></div>
+<div class="fld" style="--i:1"><label>✉️ อีเมล</label><input id="re" type="email" placeholder="name@email.com"><div class="hint" style="margin-top:4px"> </div></div>
 <div class="fld" style="--i:2"><label>📞 เบอร์โทรศัพท์</label><input id="rt" placeholder="08x-xxx-xxxx"></div>
 <div class="fld" style="--i:3"><label>🔒 รหัสผ่าน</label><div class="pw"><input id="rp" type="password" oninput="strength(this)"><button type="button" class="eye" onclick="eye('rp',this)">แสดง</button></div><div class="sbar"><i></i></div></div>
 <div id="aerr" class="aerr"></div><div class="fld" style="--i:4"><button class="btn cta" onclick="register()">สร้างบัญชีใหม่</button></div>`
