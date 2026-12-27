@@ -469,23 +469,36 @@ function mine(){const u=S.user;return D.repairs.filter(r=>u.role=='admin'||(u.ro
 async function login(email,pw){
  const identifier=(email||v('em')).trim().toLowerCase(),password=pw||v('pw');
  if(!identifier||!password)return authErr('กรอกชื่อผู้ใช้และรหัสผ่าน');
+ let signedIn=false;
  try{
-  let emailToUse=identifier;
-  if(!identifier.includes('@'))return authErr('กรุณาเข้าสู่ระบบด้วยอีเมล');
-  if(!emailToUse)return authErr('ไม่พบบัญชีผู้ใช้นี้');
-  const {data,error}=await sb.auth.signInWithPassword({email:emailToUse,password});
+  let data,error;
+  if(identifier.includes('@')){
+   ({data,error}=await sb.auth.signInWithPassword({email:identifier,password}));
+  }else{
+   const result=await sb.functions.invoke('fixit-username-login',{body:{identifier,password}});
+   if(result.error){
+    if(result.error.context?.status===429)return authErr('ลองเข้าสู่ระบบหลายครั้งเกินไป กรุณารอสักครู่');
+    if(result.error.context?.status===401)return authErr('ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง');
+    throw new Error('ระบบเข้าสู่ระบบด้วยชื่อผู้ใช้ไม่พร้อมใช้งาน กรุณาลองอีกครั้ง');
+   }
+   if(!result.data?.access_token||!result.data?.refresh_token)throw new Error('ไม่ได้รับเซสชันเข้าสู่ระบบ');
+   ({data,error}=await sb.auth.setSession({access_token:result.data.access_token,refresh_token:result.data.refresh_token}));
+  }
   if(error){
-   if(/email not confirmed|confirm your email|email confirmation/i.test(error.message||'')){showEmailConfirm(emailToUse);return;}
+   if(/email not confirmed|confirm your email|email confirmation/i.test(error.message||'')){showEmailConfirm(identifier);return;}
    throw error;
   }
-  if(!data.user?.email_confirmed_at){S.emailConfirmEmail=data.user?.email||emailToUse;S.emailConfirmRequired=true;await sb.auth.signOut();showEmailConfirm(S.emailConfirmEmail);return;}
+  signedIn=true;
+  if(!data.user?.email_confirmed_at){S.emailConfirmEmail=data.user?.email||identifier;S.emailConfirmRequired=true;await sb.auth.signOut();showEmailConfirm(S.emailConfirmEmail);return;}
   S.emailConfirmRequired=false;
   await DB.pull();
-  const u=D.users.find(x=>x.email.toLowerCase()===data.user.email.toLowerCase());
+  // DB.pull resolves the profile by the authenticated user ID.
+  const u=S.user;
   if(!u||!u.active){await sb.auth.signOut();return authErr('บัญชีนี้ถูกปิดใช้งานหรือยังไม่มีโปรไฟล์');}
  closeAuth();closeEmailConfirm(false);S.user=u;S.intro=true;const requested=S.pendingPage,requestedId=S.pendingId;S.pendingPage=null;S.pendingId=null;const allowed=requested&&routeAllowed(requested,requestedId);go(allowed?requested:'dash',allowed?requestedId:null);popup('👋 เข้าสู่ระบบสำเร็จ','ยินดีต้อนรับกลับ คุณ'+u.name+' ('+RL[u.role]+')');
- }catch(e){authErr(e.message==='Invalid login credentials'?'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง':e.message||'เข้าสู่ระบบไม่สำเร็จ')}
+ }catch(e){if(signedIn){await sb.auth.signOut();S.user=null;}authErr(e.message==='Invalid login credentials'?'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง':e.message||'เข้าสู่ระบบไม่สำเร็จ')}
 }
+// 
 // Email domain allowlist: add your college domain(s) here, e.g. 'picc.ac.th'
 const SIGNUP_EMAIL_DOMAIN_ALLOWLIST = new Set([
  'gmail.com','hotmail.com','outlook.com','live.com','yahoo.com','icloud.com',
@@ -510,7 +523,7 @@ async function register(){
  if(p.length<6)return authErr('รหัสผ่านอย่างน้อย 6 ตัวอักษร');
  try{const {data,error}=await sb.auth.signUp({email:e,password:p,options:{data:{name:n,phone},emailRedirectTo:'https://fixit-picc.site'}});if(error)throw error;
   closeAuth();
- if(data.session && data.user?.email_confirmed_at){await DB.pull();const u=D.users.find(x=>x.email.toLowerCase()===e);if(u){S.user=u;go2('dash');popup('🎉 สมัครสมาชิกสำเร็จ','ยินดีต้อนรับคุณ '+u.name)}}
+ if(data.session && data.user?.email_confirmed_at){await DB.pull();const u=S.user;if(u){S.user=u;go2('dash');popup('🎉 สมัครสมาชิกสำเร็จ','ยินดีต้อนรับคุณ '+u.name)}}
   else{S.emailConfirmEmail=data.user?.email||e;S.emailConfirmRequired=true;showEmailConfirm(S.emailConfirmEmail);}
  }catch(err){authErr(err.message||'สมัครสมาชิกไม่สำเร็จ')}
 }
