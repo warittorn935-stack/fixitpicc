@@ -415,8 +415,50 @@ const MENU={customer:[['dash','◧','แดชบอร์ด'],['new','＋','�
  technician:[['dash','◧','แดชบอร์ด'],['list','☰','งานของฉัน'],['profile','☺','ข้อมูลส่วนตัว']],
  admin:[['dash','◧','ภาพรวมระบบ'],['list','☰','ใบแจ้งซ่อม'],['users','☻','จัดการผู้ใช้งาน'],['report','▤','รายงาน/สถิติ'],['profile','☺','ข้อมูลส่วนตัว']]};
 const RL={admin:'ผู้ดูแลระบบ',technician:'ช่างซ่อม',customer:'ลูกค้า'};
-function go(p,id){if(!S.user){S.pendingPage=p;S.pendingId=id||null;openAuth(true);return}const w=document.querySelector('.wrap');if(w&&S.user){if(S.leaving)return;S.leaving=true;w.classList.add('leave');setTimeout(()=>{S.leaving=false;go2(p,id)},150)}else go2(p,id)}
-function go2(p,id){S.page=p;S.id=id||null;S.q=S.f=S.t=S.d='';S.pg=1;S.menu=false;S.np=false;if(S.user&&document.querySelector('.wrap'))swap();else{S.anim=true;draw()}scrollTo(0,0)}
+// Navigation only. Keep the current search and hash intact for Auth callbacks.
+const routePaths={dash:'/',list:'/repairs',new:'/repairs/new',profile:'/profile',users:'/users',report:'/reports'};
+let routingReady=false, navigationTimer=null;
+function routePath(p,id){
+ if(p==='detail'&&/^[1-9]\d*$/.test(String(id)))return '/repairs/'+id;
+ return routePaths[p]||'/';
+}
+function readRoute(){
+ const path=window.location.pathname.replace(/\/+$/,'')||'/';
+ const page=Object.keys(routePaths).find(p=>routePaths[p]===path);
+ if(page)return {page,id:null};
+ const match=path.match(/^\/repairs\/([1-9]\d*)$/);
+ if(match&&Number.isSafeInteger(Number(match[1])))return {page:'detail',id:Number(match[1])};
+ return null;
+}
+function routeAllowed(p,id){
+ if(!S.user)return false;
+ if(p==='detail')return Number.isSafeInteger(Number(id))&&mine().some(r=>Number(r.id)===Number(id));
+ return !!MENU[S.user.role]?.some(m=>m[0]===p);
+}
+function writeRoute(p,id,replace=false){
+ if(!routingReady)return;
+ const url=new URL(window.location.href);
+ url.pathname=routePath(p,id);
+ if(url.href===window.location.href)return;
+ history[replace?'replaceState':'pushState'](history.state,'',url.pathname+url.search+url.hash);
+}
+function applyLocation(render=true){
+ const route=readRoute();
+ if(!S.user){
+  if(route){S.pendingPage=route.page;S.pendingId=route.id}
+  else{S.pendingPage=null;S.pendingId=null;writeRoute('dash',null,true)}
+  return;
+ }
+ const valid=route&&routeAllowed(route.page,route.id);
+ const p=valid?route.page:'dash',id=valid?route.id:null;
+ if(!valid)writeRoute('dash',null,true);
+ clearTimeout(navigationTimer);S.leaving=false;
+ if(render)go2(p,id,false);
+ else{S.page=p;S.id=id;S.anim=true}
+}
+window.addEventListener('popstate',()=>{if(routingReady)applyLocation()});
+function go(p,id){if(!S.user){S.pendingPage=p;S.pendingId=id||null;openAuth(true);return}const w=document.querySelector('.wrap');if(w&&S.user){if(S.leaving)return;S.leaving=true;w.classList.add('leave');navigationTimer=setTimeout(()=>{S.leaving=false;go2(p,id)},150)}else go2(p,id)}
+function go2(p,id,updateHistory=true){S.page=p;S.id=id||null;S.q=S.f=S.t=S.d='';S.pg=1;S.menu=false;S.np=false;if(updateHistory)writeRoute(p,id);if(S.user&&document.querySelector('.wrap'))swap();else{S.anim=true;draw()}scrollTo(0,0)}
 function moveInd(anim){const a=document.querySelector('.nav.on'),i=document.querySelector('.navind');if(!a||!i)return;if(!anim)i.style.transition='none';i.style.height=a.offsetHeight+'px';i.style.transform='translateY('+a.offsetTop+'px)';if(!anim){void i.offsetHeight;i.style.transition=''}}
 function countUp(){document.querySelectorAll('.stat b').forEach(b=>{const n=+b.textContent;if(!(n>0))return;let i=0;const t=setInterval(()=>{i++;b.textContent=Math.round(n*i/20);if(i>=20)clearInterval(t)},25)})}
 function swap(){const w=document.querySelector('.wrap');w.className='wrap';w.innerHTML=page();void w.offsetWidth;w.className='wrap enter';
@@ -441,7 +483,7 @@ async function login(email,pw){
   await DB.pull();
   const u=D.users.find(x=>x.email.toLowerCase()===data.user.email.toLowerCase());
   if(!u||!u.active){await sb.auth.signOut();return authErr('บัญชีนี้ถูกปิดใช้งานหรือยังไม่มีโปรไฟล์');}
-  closeAuth();closeEmailConfirm(false);S.user=u;S.intro=true;const requested=S.pendingPage,requestedId=S.pendingId;S.pendingPage=null;S.pendingId=null;const allowed=requested&&MENU[u.role].some(m=>m[0]===requested);go(allowed?requested:'dash',allowed?requestedId:null);popup('👋 เข้าสู่ระบบสำเร็จ','ยินดีต้อนรับกลับ คุณ'+u.name+' ('+RL[u.role]+')');
+ closeAuth();closeEmailConfirm(false);S.user=u;S.intro=true;const requested=S.pendingPage,requestedId=S.pendingId;S.pendingPage=null;S.pendingId=null;const allowed=requested&&routeAllowed(requested,requestedId);go(allowed?requested:'dash',allowed?requestedId:null);popup('👋 เข้าสู่ระบบสำเร็จ','ยินดีต้อนรับกลับ คุณ'+u.name+' ('+RL[u.role]+')');
  }catch(e){authErr(e.message==='Invalid login credentials'?'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง':e.message||'เข้าสู่ระบบไม่สำเร็จ')}
 }
 // Email domain allowlist: add your college domain(s) here, e.g. 'picc.ac.th'
@@ -468,7 +510,7 @@ async function register(){
  if(p.length<6)return authErr('รหัสผ่านอย่างน้อย 6 ตัวอักษร');
  try{const {data,error}=await sb.auth.signUp({email:e,password:p,options:{data:{name:n,phone},emailRedirectTo:'https://fixit-picc.site'}});if(error)throw error;
   closeAuth();
-  if(data.session && data.user?.email_confirmed_at){await DB.pull();const u=D.users.find(x=>x.email.toLowerCase()===e);if(u){S.user=u;S.page='dash';draw();popup('🎉 สมัครสมาชิกสำเร็จ','ยินดีต้อนรับคุณ '+u.name)}}
+ if(data.session && data.user?.email_confirmed_at){await DB.pull();const u=D.users.find(x=>x.email.toLowerCase()===e);if(u){S.user=u;go2('dash');popup('🎉 สมัครสมาชิกสำเร็จ','ยินดีต้อนรับคุณ '+u.name)}}
   else{S.emailConfirmEmail=data.user?.email||e;S.emailConfirmRequired=true;showEmailConfirm(S.emailConfirmEmail);}
  }catch(err){authErr(err.message||'สมัครสมาชิกไม่สำเร็จ')}
 }
@@ -504,7 +546,7 @@ function setResendCountdown(){
  if(S.emailResendTimer){clearInterval(S.emailResendTimer);S.emailResendTimer=null;}
  const tick=()=>{const left=Math.max(0,Math.ceil((S.emailResendUntil-Date.now())/1000));if(left>0){btn.disabled=true;btn.textContent=`ส่งอีกครั้งได้ใน ${left} วินาที`;}else{btn.disabled=false;btn.textContent='ส่งอีเมลยืนยันอีกครั้ง';if(S.emailResendTimer){clearInterval(S.emailResendTimer);S.emailResendTimer=null;}}};tick();if(Date.now()<S.emailResendUntil)S.emailResendTimer=setInterval(tick,1000);
 }
-async function logout(){try{await sb.auth.signOut()}catch(e){}slipSignedUrls.clear();S.user=null;S.page='login';D=seed();draw()}
+async function logout(){try{await sb.auth.signOut()}catch(e){}clearTimeout(navigationTimer);S.leaving=false;slipSignedUrls.clear();S.user=null;S.page='login';S.pendingPage=null;S.pendingId=null;D=seed();writeRoute('dash',null,true);draw()}
 function restore(){try{const u=S.user&&D.users.find(u=>u.id==S.user.id&&u.active);if(!u){S.user=null;return}S.user=u;S.page='dash';S.id=null;S.anim=true}catch(e){S.user=null}}
 function eye(id,b){const i=$(id),h=i.type=='password';i.type=h?'text':'password';b.textContent=h?'ซ่อน':'แสดง'}
 function popup(t,m){const e=document.createElement('div');e.className='pop';const b=document.createElement('b'),p=document.createElement('div');b.textContent=t;p.className='hint';p.textContent=m;e.append(b,p);e.onclick=()=>e.remove();document.body.appendChild(e);setTimeout(()=>{e.style.transition='.3s';e.style.opacity=0;e.style.transform='translateX(40px)';setTimeout(()=>e.remove(),300)},5000)}
@@ -985,4 +1027,18 @@ function report(){const R=D.repairs.filter(r=>payInfo(r).status==='paid');const 
 function csv(){const t='เลขที่งาน,ลูกค้า,ประเภทอุปกรณ์,ยี่ห้อ/รุ่น,สถานะ,ค่าใช้จ่าย\n'+D.repairs.map(r=>[r.no,r.name,r.type||'-',(r.brand||'')+' '+(r.model||''),ST[r.status][0],cost(r)].join(',')).join('\n');
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+t],{type:'text/csv'}));a.download='fixit-report.csv';a.click()}
 $('root').innerHTML='<div class="auth"><div class="card" style="text-align:center"><div class="spin"></div>โปรดรอสักครู่... </div></div>';
-DB.init().then(async()=>{try{await handleLineCallback();await handleDiscordCallback()}catch(e){alert('เชื่อมต่อบัญชีไม่สำเร็จ: '+(e.message||e))}restore();draw();if(S.emailConfirmRequired)showEmailConfirm(S.emailConfirmEmail);DB.startLive()}).catch(e=>{alert('ตั้งค่าหรือเชื่อมต่อ Supabase ไม่สำเร็จ: '+e.message);D=seed();draw()});
+function startApp(){
+ // Let Supabase and OAuth handlers consume the original URL first.
+ DB.init().then(async()=>{try{
+  const params=new URLSearchParams(window.location.search);
+  const lineState=params.get('state');
+  // Supabase may also return ?code=. Only dispatch a LINE callback for
+  // a LINE state, including the server's 64-character hex state format.
+  if(params.get('discord')!=='1'&&
+     ((lineState&&(/^[a-f0-9]{64}$/i.test(lineState)||readLineOAuthState()?.state===lineState))||
+      (params.has('error')&&readLineOAuthState())))await handleLineCallback();
+  await handleDiscordCallback();
+ }catch(e){alert('เชื่อมต่อบัญชีไม่สำเร็จ: '+(e.message||e))}restore();routingReady=true;applyLocation(false);draw();if(S.emailConfirmRequired)showEmailConfirm(S.emailConfirmEmail);DB.startLive()}).catch(e=>{alert('ตั้งค่าหรือเชื่อมต่อ Supabase ไม่สำเร็จ: '+e.message);D=seed();routingReady=true;applyLocation(false);draw()});
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',startApp,{once:true});
+else startApp();
